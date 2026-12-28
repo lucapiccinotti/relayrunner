@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 export type ChatChannel = {
   id: string;
   kind: ChatKind;
-  /** The Telegram chat, or the webhook URL's last four characters. */
+  /** The Telegram chat, the last four characters of Slack's or Discord's webhook, or your webhook's host. */
   hint: string;
   alerts: ChatAlert[];
   lastSentAt: string | null;
@@ -17,7 +17,8 @@ export type ChatChannel = {
 
 export type ChatTarget =
   | { kind: "telegram"; token: string; chat: string }
-  | { kind: "slack" | "discord"; url: string };
+  | { kind: "slack" | "discord"; url: string }
+  | { kind: "webhook"; url: string; secret: string };
 
 export function listChatChannels() {
   return api<{ channels: ChatChannel[] }>("/chat-channels");

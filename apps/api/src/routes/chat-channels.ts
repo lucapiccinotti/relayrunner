@@ -22,6 +22,7 @@ const AddBody = z.object({
     z.object({ kind: z.literal("telegram"), token: Secret, chat: Secret }),
     z.object({ kind: z.literal("slack"), url: Secret }),
     z.object({ kind: z.literal("discord"), url: Secret }),
+    z.object({ kind: z.literal("webhook"), url: Secret, secret: Secret }),
   ]),
   alerts: Alerts,
 });
