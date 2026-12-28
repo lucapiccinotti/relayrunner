@@ -1191,6 +1191,13 @@
       "when": 1799712000000,
       "tag": "20270112000000_queued_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 170,
+      "version": "6",
+      "when": 1799798400000,
+      "tag": "20270113000000_chat_channel",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 ---
-title: Email alerts
-description: Get an email when a shared runner goes offline, runs low on disk, jobs can't find a runner or wait a long time for one, or a provider stops starting jobs.
+title: Alerts
+description: Get an email or a Telegram, Slack or Discord message when a runner goes offline, jobs wait a long time or a provider stops starting them.
 ---
 
 Owners and admins of a workspace get an email when something in it needs a fix:
@@ -37,6 +37,19 @@ The email's subject names the provider, such as "Depot isn't starting your jobs"
 
 Check the provider's status page first, then your plan limits and billing there. If it goes on, turn the step off on the Router page or add another provider after it. The alert also clears a day after the last job was sent there.
 
+## Post alerts to a chat
+
+Your workspace can also post its alerts to Telegram, Slack or Discord. An owner or admin adds a chat in **Settings → Notifications → Chat** and picks which alerts go there:
+
+- **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) and add it to the group or channel. Then paste the bot's token and the chat's ID, such as `-1001234567890`, or a public channel's name, such as `@your_channel`. To get the messages yourself, start a chat with the bot first and use your own chat ID.
+- **Slack or Discord**: make an incoming webhook for the channel and paste its URL.
+
+Adding a chat posts a first message there, and saves the chat once that message arrives. The token or webhook is stored encrypted and never shown again. A workspace can post to up to 5 chats.
+
+A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why.
+
+**Failed jobs** only go to chats, and they're off until you turn them on. Every 15 minutes, a chat that asks for them gets one message with the jobs that failed on a repo's default branch, with links to the first 5. Pull requests aren't included.
+
 ## Ask an agent or the CLI
 
 You can read the same alerts without waiting for an email:
@@ -52,4 +65,6 @@ While 3 or more jobs couldn't find a runner in the past 24 hours, the dashboard'
 
 ## Turn alerts off
 
-Each kind has its own switch in **Account settings → Email**. If you own or admin more than one workspace, you can turn each one off per workspace. Every alert email also has an unsubscribe link for that workspace. An [AI agent](/docs/reference/mcp) with Allow changes on can change these for you too, one workspace at a time.
+Each kind of email has its own switch in **Settings → Notifications**. If you own or admin more than one workspace, you can turn each one off per workspace. Every alert email also has an unsubscribe link for that workspace. An [AI agent](/docs/reference/mcp) with Allow changes on can change these for you too, one workspace at a time.
+
+To stop posting to a chat, an owner or admin removes it on the same page.

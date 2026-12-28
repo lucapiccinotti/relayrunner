@@ -112,3 +112,35 @@ export type NotificationType = keyof typeof NOTIFICATION_TYPES;
 export function isNotificationType(type: string): type is NotificationType {
   return Object.hasOwn(NOTIFICATION_TYPES, type);
 }
+
+/** The chats a workspace can post its alerts to. */
+export const CHAT_KINDS = ["telegram", "slack", "discord"] as const;
+export type ChatKind = (typeof CHAT_KINDS)[number];
+export const CHAT_NAMES: Record<ChatKind, string> = {
+  telegram: "Telegram",
+  slack: "Slack",
+  discord: "Discord",
+};
+
+/**
+ * What a workspace can post to a chat, in the order the dashboard lists it: the alerts its owners
+ * and admins get by email, and failed jobs, which are never emailed. `on` ticks it for a new chat.
+ */
+export const CHAT_ALERTS = {
+  "long-wait": NOTIFICATION_TYPES["long-wait"],
+  "runner-offline": NOTIFICATION_TYPES["runner-offline"],
+  "runner-problem": NOTIFICATION_TYPES["runner-problem"],
+  "routing-problem": NOTIFICATION_TYPES["routing-problem"],
+  "integration-problem": {
+    on: true,
+    label: "Integration problems",
+    description: "When the GitHub App or a provider connection stops working.",
+  },
+  "failed-jobs": {
+    on: false,
+    label: "Failed jobs",
+    description: "Jobs that fail on a repo's default branch, posted together every 15 minutes.",
+  },
+} as const satisfies Record<string, { on: boolean; label: string; description: string }>;
+export type ChatAlert = keyof typeof CHAT_ALERTS;
+export const CHAT_ALERT_IDS = Object.keys(CHAT_ALERTS) as [ChatAlert, ...ChatAlert[]];

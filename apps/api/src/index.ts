@@ -31,6 +31,7 @@ import { releasesToken, syncRunnerReleases } from "./machines/runner-releases.ts
 import { cronWork, runCronTasks, sendHealthAlerts } from "./operator/health-issues.ts";
 import { checkIntegrations } from "./operator/integration-issues.ts";
 import { checkProviderSyncs } from "./operator/provider-sync-issues.ts";
+import { postFailedJobs } from "./alerts/failed-jobs.ts";
 import { sweepLongWaits } from "./alerts/long-waits.ts";
 import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
@@ -100,6 +101,7 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
       Promise.allSettled(Object.values(checks))
         .then(() => sendHealthAlerts(env, at))
         .then((alerts) => alertWorkspaces(env, db, alerts, at)),
+    postFailedJobs: () => postFailedJobs(env, db, at),
   };
 }
 

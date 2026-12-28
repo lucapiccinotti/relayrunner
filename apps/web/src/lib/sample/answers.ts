@@ -88,6 +88,7 @@ import {
   setSampleSkipping,
 } from "./settings";
 import { sampleSignalRuns, sampleSignals } from "./signals";
+import { sampleChatChannels } from "./chat-channels";
 import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
@@ -441,6 +442,7 @@ const ANSWERS: [RegExp, Answer][] = [
       ),
   ],
   [/^\/telemetry$/, () => sampleTelemetry()],
+  [/^\/chat-channels$/, () => ({ channels: sampleChatChannels() })],
   [
     /^\/modal$/,
     // `?sample=modal-connect`: no token saved yet.
@@ -558,7 +560,7 @@ const CHANGES: [RegExp, Change][] = [
   // Changes that reach something outside the sample: a provider or service's own account, or an
   // agent platform. The page shows why nothing happened.
   [
-    /^\/(providers\/[^/]+\/connection|workspaces\/[^/]+\/providers\/[^/]+\/disconnect|telemetry|log-bucket|agents\/platforms|usage\/actions\/refresh)(\/|$)/,
+    /^\/(providers\/[^/]+\/connection|workspaces\/[^/]+\/providers\/[^/]+\/disconnect|telemetry|chat-channels|log-bucket|agents\/platforms|usage\/actions\/refresh)(\/|$)/,
     () => {
       throw new Error("This workspace is made up. Set up your own to do this.");
     },
