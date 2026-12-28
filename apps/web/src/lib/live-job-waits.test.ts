@@ -97,8 +97,9 @@ describe("waitReason", () => {
   });
 
   test("finds the jobs on the busy machines a job waits for", () => {
-    const a = machine({ id: "a", name: "a", status: busy });
-    const b = machine({ id: "b", name: "b", status: busy });
+    const full = { ...busy, slots: 1, running: 1 };
+    const a = machine({ id: "a", name: "a", status: full });
+    const b = machine({ id: "b", name: "b", status: full });
     const on = (id: number, environment: string) => job({ id, environment, startedAt: 0 });
     const running = [on(2, "machine:a"), on(3, "machine:b"), on(4, "github:linux-2-core")];
     const both = waitReason(job({}), undefined, [a, b], running);
@@ -108,13 +109,39 @@ describe("waitReason", () => {
     expect(pinned.holding?.map((each) => each.id)).toEqual([3]);
   });
 
-  test("a job in line for any machine isn't one that no runner matches", () => {
-    const studio = machine({ id: "m", name: "studio", status: busy });
-    for (const label of ["rr-0123456789ab", "rr-pool-0123abcd"])
-      expect(waitReason(job({ labels: [label] }), undefined, [studio])).toEqual({
-        text: "In line for a free machine",
-        problem: false,
+  test("names no jobs when some of the slots are taken by ones it can't see", () => {
+    const one = { ...busy, slots: 1, running: 1 };
+    const a = machine({ id: "a", name: "a", status: one });
+    const b = machine({ id: "b", name: "b", status: one });
+    const running = [job({ id: 2, environment: "machine:a", startedAt: 0 })];
+    expect(waitReason(job({}), undefined, [a, b], running).holding).toBeUndefined();
+    const two = { ...a, status: busy };
+    const pinned = job({ environment: "machine:a" });
+    expect(waitReason(pinned, undefined, [two], running).holding).toBeUndefined();
+  });
+
+  test("a job in line for any machine says so, until none of them can take it", () => {
+    for (const [label, source, other] of [
+      ["rr-0123456789ab", "connect", "github"],
+      ["rr-pool-0123abcd", "github", "connect"],
+    ] as const) {
+      const studio = machine({ id: "m", name: "studio", source, status: busy });
+      // The other kind of machine can't take it, so it being online changes nothing.
+      const reason = (rest: Partial<Machine>) =>
+        waitReason(job({ labels: [label] }), undefined, [
+          { ...studio, ...rest },
+          machine({ id: "o", name: "other", source: other }),
+        ]);
+      expect(reason({})).toEqual({ text: "In line for a free machine", problem: false });
+      expect(reason({ status: offline })).toEqual({
+        text: "Matching runners are offline",
+        problem: true,
       });
+      expect(reason({ paused: { at: "", by: null } })).toEqual({
+        text: "Matching runners are paused",
+        problem: true,
+      });
+    }
   });
 
   test("names the cloud service a job waits for", () => {
