@@ -10,6 +10,7 @@ import {
   setChatAlerts,
   testChatChannel,
 } from "../alerts/chat-channels.ts";
+import { findTelegramChats } from "../alerts/telegram-chats.ts";
 import type { AppEnv } from "../app.ts";
 import { recordChange } from "../auth/changes.ts";
 import { requireManager } from "../auth/roles.ts";
@@ -27,6 +28,7 @@ const AddBody = z.object({
   alerts: Alerts,
 });
 const AlertsBody = z.object({ alerts: Alerts });
+const TokenBody = z.object({ token: Secret });
 
 async function bodyOf<T>(schema: z.ZodType<T>, json: Promise<unknown>) {
   const parsed = schema.safeParse(await json.catch(() => null));
@@ -52,6 +54,11 @@ export const chatChannelRoutes = new Hono<AppEnv>()
       data: { chat: channel.kind, change: "added" },
     });
     return c.json(channel);
+  })
+  // Which chats a bot could post to, before one is added. The token isn't kept.
+  .post("/telegram-chats", async (c) => {
+    const { token } = await bodyOf(TokenBody, c.req.json());
+    return c.json(await findTelegramChats(token));
   })
   .put("/:id", async (c) => {
     const { alerts } = await bodyOf(AlertsBody, c.req.json());

@@ -31,6 +31,20 @@ export function addChatChannel(target: ChatTarget, alerts: ChatAlert[]) {
   });
 }
 
+/** A chat a Telegram bot heard from in the last day. */
+export type TelegramChat = {
+  id: string;
+  name: string;
+  type: "private" | "group" | "supergroup" | "channel";
+};
+
+export function findTelegramChats(token: string) {
+  return api<{ bot: string; chats: TelegramChat[] }>("/chat-channels/telegram-chats", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
 export function setChatAlerts(id: string, alerts: ChatAlert[]) {
   return api<ChatChannel>(`/chat-channels/${id}`, {
     method: "PUT",
