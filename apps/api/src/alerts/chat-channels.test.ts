@@ -135,6 +135,112 @@ describe("adding a chat", () => {
   });
 });
 
+describe("a webhook of the workspace's own", () => {
+  const SECRET = `whsec_${btoa("s".repeat(32))}`;
+  const webhook = (url: string, secret = SECRET) => ({ kind: "webhook", url, secret });
+
+  test("gets signed JSON, and shows only its host", async () => {
+    const sent: { url: string; init: RequestInit }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      sent.push({ url, init });
+      return new Response("ok");
+    });
+    const url = "https://hooks.example.com/ci?key=abc123";
+    const response = await add(webhook(`${url}#top`), ["runner-offline"]);
+    const shown = await response.text();
+    expect(JSON.parse(shown)).toMatchObject({ kind: "webhook", hint: "hooks.example.com" });
+    expect(shown).not.toContain("abc123");
+    expect(shown).not.toContain(SECRET);
+    await sendWorkspaceAlerts(env, db, [
+      {
+        workspaceId: workspace.id,
+        reminder: false,
+        since: new Date(),
+        problem: {
+          kind: "runner-offline",
+          machine: "build-mac",
+          machineId: "m1",
+          since: new Date(),
+        },
+      },
+    ]);
+    expect(sent.map((each) => each.url)).toEqual([url, url]);
+    const [first, alert] = sent.map(({ init }) => JSON.parse(String(init.body)));
+    expect(first).toEqual({
+      type: "test",
+      timestamp: expect.any(String),
+      data: { workspace: "Acme", text: "Acme's RelayRunner alerts will show up here." },
+    });
+    expect(alert).toMatchObject({
+      type: "alerts",
+      data: {
+        workspace: "Acme",
+        text: expect.stringContaining("build-mac is offline"),
+        alerts: [
+          {
+            kind: "runner-offline",
+            title: "build-mac is offline",
+            url: expect.stringContaining("https://"),
+          },
+        ],
+      },
+    });
+    const { init } = sent[1]!;
+    const header = new Headers(init.headers);
+    expect(init.redirect).toBe("manual");
+    // Checked by hand, as a receiver would.
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode("s".repeat(32)),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    const [version, signature] = header.get("webhook-signature")!.split(",");
+    expect(version).toBe("v1");
+    const signedText = `${header.get("webhook-id")}.${header.get("webhook-timestamp")}.${String(init.body)}`;
+    expect(
+      await crypto.subtle.verify(
+        "HMAC",
+        key,
+        Uint8Array.from(atob(signature!), (c) => c.charCodeAt(0)),
+        new TextEncoder().encode(signedText),
+      ),
+    ).toBe(true);
+  });
+
+  test.each([
+    "http://example.com/x",
+    "https://127.0.0.1/x",
+    "https://2130706433/x",
+    "https://0x7f.1/x",
+    "https://[::1]/x",
+    "https://localhost/x",
+    "https://localhost./x",
+    "https://printer.local/x",
+    "https://intranet/x",
+    "https://app.relayrunner.dev/api/x",
+    "https://me:pass@example.com/x",
+    "ftp://example.com",
+    "example.com/x",
+  ])("refuses %s without calling it", async (url) => {
+    const response = await add(webhook(url), ["long-wait"]);
+    expect(await response.json()).toMatchObject({ error: { code: "CHAT_CHANNEL_INVALID" } });
+    expect(posts).toEqual([]);
+  });
+
+  test("needs a real signing secret, and says what a URL answered but not its words", async () => {
+    const url = "https://hooks.example.com/ci";
+    expect((await add(webhook(url, "whsec_short"), ["long-wait"])).status).toBe(400);
+    expect(posts).toEqual([]);
+    answer = () => new Response("internal details", { status: 302, headers: { location: "/x" } });
+    const refused = await (await add(webhook(url), ["long-wait"])).text();
+    expect(refused).toContain("The webhook answered 302.");
+    expect(refused).not.toContain("internal details");
+    expect(await list()).toEqual([]);
+  });
+});
+
 test("members can look, and only the workspace's owners and admins can change its chats", async () => {
   const { id } = await added(telegram, ["long-wait"]);
   const member = await testing.joinWorkspace(env, workspace.id, "member");
@@ -260,8 +366,9 @@ describe("alerts", () => {
 
 test("names in an alert can't ping a channel or run past the chat's limit", async () => {
   const text = `<!channel> & @everyone ${"x".repeat(5_000)}`;
-  await postToChat({ kind: "slack", url: SLACK }, text);
-  await postToChat({ kind: "discord", url: "https://discord.com/api/webhooks/1/abc" }, text);
+  const event = { type: "alerts", workspace: "Acme" } as const;
+  await postToChat({ kind: "slack", url: SLACK }, text, event);
+  await postToChat({ kind: "discord", url: "https://discord.com/api/webhooks/1/abc" }, text, event);
   expect(posts[0]!.body.text).toMatch(/^&lt;!channel&gt; &amp; @everyone/);
   expect(posts[1]!.body.allowed_mentions).toEqual({ parse: [] });
   expect(posts[1]!.body.content.length).toBeLessThanOrEqual(2_000);

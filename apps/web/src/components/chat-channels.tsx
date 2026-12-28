@@ -4,10 +4,12 @@ import {
   CHAT_KINDS,
   CHAT_NAMES,
   type ChatAlert,
+  chatInWords,
   type ChatKind,
 } from "@relayrunner/email/catalog";
 import { PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { CopyButton } from "@/components/add-runner";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
@@ -44,7 +46,7 @@ export function ChatChannelsCard({
       <CardHeader className="px-4 py-4">
         <CardTitle className="text-sm">Chat</CardTitle>
         <CardDescription>
-          Post {workspace}'s alerts to Telegram, Slack or Discord.
+          Post {workspace}'s alerts to Telegram, Slack, Discord or a webhook of your own.
           {!manager && " An owner or admin can change this."}
         </CardDescription>
       </CardHeader>
@@ -76,6 +78,19 @@ export function ChatChannelsCard({
         ))}
     </Card>
   );
+}
+
+const HINTS: Record<ChatKind, (hint: string) => string> = {
+  telegram: (chat) => chat,
+  slack: (end) => `webhook ending ${end}`,
+  discord: (end) => `webhook ending ${end}`,
+  webhook: (host) => host,
+};
+
+/** A new Standard Webhooks signing secret. */
+function newSecret() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return `whsec_${btoa(String.fromCharCode(...bytes))}`;
 }
 
 /** Runs one change at a time and keeps what it said. */
@@ -111,6 +126,7 @@ function ChannelRow({
   const [alerts, setAlerts] = useState(channel.alerts);
   const { pending, notice, run } = useAction();
   const name = CHAT_NAMES[channel.kind];
+  const words = chatInWords(channel.kind);
   const count = channel.alerts.length;
   return (
     <div className="grid gap-3 px-4 py-3 text-sm">
@@ -121,8 +137,7 @@ function ChannelRow({
         />
         <span className="font-medium">{name}</span>
         <span className="min-w-0 text-muted-foreground max-sm:order-last max-sm:basis-full">
-          {channel.kind === "telegram" ? channel.hint : `webhook ending ${channel.hint}`} · {count}{" "}
-          {count === 1 ? "alert" : "alerts"}
+          {HINTS[channel.kind](channel.hint)} · {count} {count === 1 ? "alert" : "alerts"}
           {channel.lastSentAt && ` · last sent ${timeAgo(channel.lastSentAt)}`}
         </span>
         {manager && (
@@ -180,8 +195,10 @@ function ChannelRow({
                   return {
                     ok: true,
                     text: channel.pausedAt
-                      ? `Sent. Alerts go to ${name} again.`
-                      : `Sent. Check ${name}.`,
+                      ? `Sent. Alerts go to ${words} again.`
+                      : channel.kind === "webhook"
+                        ? "Sent. Check that it arrived."
+                        : `Sent. Check ${name}.`,
                   };
                 })
               }
@@ -222,6 +239,7 @@ function AddChannel({
   const [token, setToken] = useState("");
   const [chat, setChat] = useState("");
   const [url, setUrl] = useState("");
+  const [secret] = useState(newSecret);
   const [alerts, setAlerts] = useState<ChatAlert[]>(CHAT_ALERT_IDS);
   const { pending, notice, run } = useAction();
   const name = CHAT_NAMES[kind];
@@ -230,7 +248,14 @@ function AddChannel({
     event.preventDefault();
     void run(async () => {
       onAdd(
-        await addChatChannel(kind === "telegram" ? { kind, token, chat } : { kind, url }, alerts),
+        await addChatChannel(
+          kind === "telegram"
+            ? { kind, token, chat }
+            : kind === "webhook"
+              ? { kind, url, secret }
+              : { kind, url },
+          alerts,
+        ),
       );
       return null;
     });
@@ -281,6 +306,38 @@ function AddChannel({
               onChange={(e) => setChat(e.target.value)}
             />
           </Field>
+        </div>
+      ) : kind === "webhook" ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="URL" hint="Gets a POST with the alerts as JSON. It has to be https.">
+            <Input
+              type="url"
+              autoComplete="off"
+              required
+              placeholder="https://example.com/hooks/relayrunner"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          </Field>
+          <div className="relative">
+            <Field
+              label="Signing secret"
+              hint="Copy it now, to check that a message is from RelayRunner. It isn't shown again."
+            >
+              <Input
+                readOnly
+                className="pr-10 font-mono text-xs"
+                value={secret}
+                onFocus={(e) => e.target.select()}
+              />
+            </Field>
+            {/* Outside the label, so pressing it doesn't focus the field. */}
+            <CopyButton
+              text={secret}
+              label="Copy signing secret"
+              className="absolute top-[26px] right-0.5"
+            />
+          </div>
         </div>
       ) : (
         <Field
