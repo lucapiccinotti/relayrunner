@@ -44,20 +44,29 @@ async function postTo(env: Env, db: Db, row: ChatChannel, now: number) {
     ...(!late && { withinMs: RECENT_MS }),
   });
   if (!jobs.length) return;
-  const sent = await sendToChannel(env, db, row, failedJobsText(workspace.name, jobs));
+  const sent = await sendToChannel(env, db, row, failedJobsText(workspace.name, jobs), {
+    type: "alerts",
+    workspace: workspace.name,
+    alerts: jobs.map((job) => ({
+      kind: "failed-jobs",
+      title: titleOf(job),
+      body: "",
+      url: urlOf(job),
+    })),
+  });
   if (!sent.ok) await releaseFailedJobs(db, row.id, jobs);
 }
+
+const titleOf = (job: FailedJob) =>
+  `${job.repository} (${job.branch}): ${job.workflow ? `${job.workflow} / ` : ""}${job.name}`;
+const urlOf = (job: FailedJob) =>
+  `https://github.com/${job.repository}/actions/runs/${job.runId}/job/${job.id}`;
 
 function failedJobsText(workspace: string, jobs: FailedJob[]) {
   const more = jobs.length - LISTED;
   return [
     `[${workspace}] ${jobs.length === 1 ? "1 job" : `${jobs.length} jobs`} failed on the default branch`,
-    ...jobs
-      .slice(0, LISTED)
-      .map(
-        (job) =>
-          `${job.repository} (${job.branch}): ${job.workflow ? `${job.workflow} / ` : ""}${job.name}\nhttps://github.com/${job.repository}/actions/runs/${job.runId}/job/${job.id}`,
-      ),
+    ...jobs.slice(0, LISTED).map((job) => `${titleOf(job)}\n${urlOf(job)}`),
     ...(more > 0 ? [`and ${more} more`] : []),
   ].join("\n\n");
 }

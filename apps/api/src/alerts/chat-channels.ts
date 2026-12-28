@@ -11,7 +11,7 @@
  */
 import {
   CHAT_ALERT_IDS,
-  CHAT_NAMES,
+  chatInWords,
   type ChatAlert,
   type ChatKind,
 } from "@relayrunner/email/catalog";
@@ -24,6 +24,7 @@ import { log } from "../log.ts";
 import { openToken, sealToken } from "../providers/connections/provider-tokens.ts";
 import { DAY_MS, iso } from "../time.ts";
 import {
+  type ChatEvent,
   type ChatResult,
   type ChatTarget,
   postToChat,
@@ -102,6 +103,7 @@ export async function addChatChannel(
   const sent = await postToChat(
     target,
     `${workspace.name}'s RelayRunner alerts will show up here.`,
+    { type: "test", workspace: workspace.name },
   );
   if (!sent.ok) throw new AppError("CHAT_CHANNEL_REFUSED", { message: sent.error });
   const id = crypto.randomUUID();
@@ -175,13 +177,10 @@ export async function testChatChannel(
   id: string,
 ) {
   const row = await find(db, workspace.id, id);
-  const sent = await sendToChannel(
-    env,
-    db,
-    row,
-    `A test from ${workspace.name} on RelayRunner.`,
-    true,
-  );
+  const sent = await sendToChannel(env, db, row, `A test from ${workspace.name} on RelayRunner.`, {
+    type: "test",
+    workspace: workspace.name,
+  });
   const channel = present(await find(db, workspace.id, id));
   return { sent, channel, resumed: Boolean(row.pausedAt) && !channel.pausedAt };
 }
@@ -192,15 +191,15 @@ export async function sendToChannel(
   db: Db,
   row: ChatChannel,
   text: string,
-  isTest = false,
+  event: ChatEvent,
 ): Promise<ChatResult> {
   try {
     const target = JSON.parse(
       await openToken(env, row.workspaceId, CHAT_PURPOSE, row.target),
     ) as ChatTarget;
-    const sent = await postToChat(target, text);
+    const sent = await postToChat(target, text, event);
     // The message is out by now, so a note that can't be saved doesn't count as a failed send.
-    await recordPost(db, row.id, sent, isTest).catch((error) =>
+    await recordPost(db, row.id, sent, event.type === "test").catch((error) =>
       log.error("chat.failed", "couldn't note how a post to a chat went", {
         workspaceId: row.workspaceId,
         channelId: row.id,
@@ -221,7 +220,7 @@ export async function sendToChannel(
       channelId: row.id,
       error,
     });
-    return { ok: false, error: `Couldn't send to ${CHAT_NAMES[row.kind]}.` };
+    return { ok: false, error: `Couldn't send to ${chatInWords(row.kind)}.` };
   }
 }
 
@@ -273,7 +272,12 @@ export async function postAlerts(
     rows.map(async (row) => {
       const { name, items } = due.get(row.workspaceId)!;
       const wanted = items.filter(({ alert }) => row.alerts.includes(alert));
-      if (wanted.length) await sendToChannel(env, db, row, alertText(name, wanted));
+      if (wanted.length)
+        await sendToChannel(env, db, row, alertText(name, wanted), {
+          type: "alerts",
+          workspace: name,
+          alerts: wanted.map(({ alert, title, body, url }) => ({ kind: alert, title, body, url })),
+        });
     }),
   );
 }

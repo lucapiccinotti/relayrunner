@@ -4,10 +4,12 @@ import {
   CHAT_KINDS,
   CHAT_NAMES,
   type ChatAlert,
+  chatInWords,
   type ChatKind,
 } from "@relayrunner/email/catalog";
 import { PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { CopyButton } from "@/components/add-runner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -57,7 +59,7 @@ export function ChatChannelsCard({
         </CardDescription>
       </CardHeader>
       {!channels.length && !adding && (
-        <ul className="grid gap-3 px-4 py-4 sm:grid-cols-3">
+        <ul className="grid gap-3 px-4 py-4 sm:grid-cols-2">
           {CHAT_KINDS.map((kind) => (
             <li
               key={kind}
@@ -120,6 +122,7 @@ const NEEDS: Record<ChatKind, string> = {
   telegram: "Your own bot's token and a chat ID.",
   slack: "An incoming webhook for a channel.",
   discord: "A channel's webhook.",
+  webhook: "A URL of yours, for signed JSON.",
 };
 
 function summary(channels: ChatChannel[], workspace: string) {
@@ -129,6 +132,19 @@ function summary(channels: ChatChannel[], workspace: string) {
   return on === channels.length
     ? `${workspace}'s alerts go to ${chats(on)}.`
     : `${workspace}'s alerts go to ${on} of ${chats(channels.length)}.`;
+}
+
+const HINTS: Record<ChatKind, (hint: string) => string> = {
+  telegram: (chat) => chat,
+  slack: (end) => `webhook ending ${end}`,
+  discord: (end) => `webhook ending ${end}`,
+  webhook: (host) => host,
+};
+
+/** A new Standard Webhooks signing secret. */
+function newSecret() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return `whsec_${btoa(String.fromCharCode(...bytes))}`;
 }
 
 /** Runs one change at a time and keeps what it said. */
@@ -164,6 +180,7 @@ function ChannelRow({
   const [alerts, setAlerts] = useState(channel.alerts);
   const { pending, notice, run } = useAction();
   const name = CHAT_NAMES[channel.kind];
+  const words = chatInWords(channel.kind);
   // A paused chat starts again once a message arrives, so Resume and Send a test are the same call.
   const test = () =>
     run(async () => {
@@ -174,8 +191,10 @@ function ChannelRow({
       return {
         ok: true,
         text: channel.pausedAt
-          ? `Alerts go to ${name} again. A test message says so there.`
-          : `Sent. Check ${name}.`,
+          ? `Alerts go to ${words} again. A test message says so there.`
+          : channel.kind === "webhook"
+            ? "Sent. Check that it arrived."
+            : `Sent. Check ${name}.`,
       };
     });
   const pause = () =>
@@ -188,7 +207,7 @@ function ChannelRow({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="font-medium">{name}</span>
         <span className="min-w-0 break-all text-muted-foreground">
-          {channel.kind === "telegram" ? channel.hint : `webhook ending ${channel.hint}`}
+          {HINTS[channel.kind](channel.hint)}
         </span>
         <ChannelStatus channel={channel} />
         {manager && (
@@ -309,6 +328,7 @@ function AddChannel({
   const [token, setToken] = useState("");
   const [chat, setChat] = useState("");
   const [url, setUrl] = useState("");
+  const [secret] = useState(newSecret);
   const [alerts, setAlerts] = useState<ChatAlert[]>(DEFAULT_ALERTS);
   const { pending, notice, run } = useAction();
   const name = CHAT_NAMES[kind];
@@ -317,7 +337,14 @@ function AddChannel({
     event.preventDefault();
     void run(async () => {
       onAdd(
-        await addChatChannel(kind === "telegram" ? { kind, token, chat } : { kind, url }, alerts),
+        await addChatChannel(
+          kind === "telegram"
+            ? { kind, token, chat }
+            : kind === "webhook"
+              ? { kind, url, secret }
+              : { kind, url },
+          alerts,
+        ),
       );
       return null;
     });
@@ -369,6 +396,38 @@ function AddChannel({
             />
           </Field>
           <TelegramChats token={token} chat={chat} onPick={setChat} />
+        </div>
+      ) : kind === "webhook" ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="URL" hint="Gets a POST with the alerts as JSON. It has to be https.">
+            <Input
+              type="url"
+              autoComplete="off"
+              required
+              placeholder="https://example.com/hooks/relayrunner"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          </Field>
+          <div className="relative">
+            <Field
+              label="Signing secret"
+              hint="Copy it now, to check that a message is from RelayRunner. It isn't shown again."
+            >
+              <Input
+                readOnly
+                className="pr-10 font-mono text-xs"
+                value={secret}
+                onFocus={(e) => e.target.select()}
+              />
+            </Field>
+            {/* Outside the label, so pressing it doesn't focus the field. */}
+            <CopyButton
+              text={secret}
+              label="Copy signing secret"
+              className="absolute top-[26px] right-0.5"
+            />
+          </div>
         </div>
       ) : (
         <Field

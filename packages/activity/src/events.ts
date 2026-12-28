@@ -624,7 +624,7 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.chat_channel"),
     data: z.object({
       ...changeData,
-      chat: z.enum(["telegram", "slack", "discord"]),
+      chat: z.enum(["telegram", "slack", "discord", "webhook"]),
       change: z.enum(["added", "alerts", "paused", "resumed", "removed"]),
     }),
   }),

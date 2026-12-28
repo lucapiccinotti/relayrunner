@@ -1,6 +1,6 @@
 // One row per kind of Activity event: jobs, checks, retries, routing failures and settings changes.
 import { Link } from "@tanstack/react-router";
-import { CHAT_NAMES } from "@relayrunner/email/catalog";
+import { chatInWords } from "@relayrunner/email/catalog";
 import { providerName } from "@relayrunner/providers";
 import { RUNNER_LABELS, stepText } from "@relayrunner/runner-order";
 import {
@@ -242,7 +242,7 @@ function settingsSentence(item: ActivityItem) {
       }[item.data.change];
     }
     case "settings.chat_channel": {
-      const name = CHAT_NAMES[item.data.chat];
+      const name = chatInWords(item.data.chat);
       return {
         added: `started posting alerts to ${name}`,
         alerts: `changed which alerts go to ${name}`,

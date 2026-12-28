@@ -277,7 +277,7 @@ function copy(ctx: WorkspaceProblem & { dashboardUrl: string; slug?: string }): 
     case "chat-paused":
       return {
         title: `Alerts to ${ctx.chat} paused`,
-        body: `${ctx.chat} hasn't taken any of this workspace's alerts for 3 days or more, so RelayRunner stopped posting there. Check the bot or webhook in ${ctx.chat}, then send a test to start again, or remove the chat.`,
+        body: `None of this workspace's alerts reached ${ctx.chat} for 3 days or more, so RelayRunner stopped posting there. Check its bot or webhook, then send a test to start again, or remove the chat.`,
         url: dashboardPage(ctx, "/settings/notifications"),
         label: "Open Notifications settings",
       };

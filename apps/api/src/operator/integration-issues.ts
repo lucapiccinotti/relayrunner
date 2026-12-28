@@ -21,7 +21,7 @@ import {
   type UnreadGitHubMinutes,
   type WorkspaceProblem,
 } from "@relayrunner/email";
-import { CHAT_NAMES } from "@relayrunner/email/catalog";
+import { chatInWords } from "@relayrunner/email/catalog";
 import { providerName } from "@relayrunner/providers";
 import { chatChannels } from "../alerts/chat-channels.ts";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
@@ -140,8 +140,8 @@ export async function findIntegrationProblems(
       key: `${KEYS.chat}:${workspaceId}:${id}`,
       workspaceId,
       kind: "chat-paused" as const,
-      chat: CHAT_NAMES[kind],
-      summary: `alerts to ${CHAT_NAMES[kind]} paused`,
+      chat: chatInWords(kind),
+      summary: `alerts to ${chatInWords(kind)} paused`,
     })),
     ...unread.map(({ workspaceId, ...account }) => ({
       key: `${KEYS.minutes}:${workspaceId}`,

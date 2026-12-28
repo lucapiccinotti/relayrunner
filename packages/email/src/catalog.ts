@@ -113,14 +113,18 @@ export function isNotificationType(type: string): type is NotificationType {
   return Object.hasOwn(NOTIFICATION_TYPES, type);
 }
 
-/** The chats a workspace can post its alerts to. */
-export const CHAT_KINDS = ["telegram", "slack", "discord"] as const;
+/** The chats a workspace can post its alerts to, and `webhook`, which sends them to its own URL. */
+export const CHAT_KINDS = ["telegram", "slack", "discord", "webhook"] as const;
 export type ChatKind = (typeof CHAT_KINDS)[number];
 export const CHAT_NAMES: Record<ChatKind, string> = {
   telegram: "Telegram",
   slack: "Slack",
   discord: "Discord",
+  webhook: "Webhook",
 };
+/** The same in a sentence. */
+export const chatInWords = (kind: ChatKind) =>
+  kind === "webhook" ? "a webhook" : CHAT_NAMES[kind];
 
 /**
  * What a workspace can post to a chat, in the order the dashboard lists it: the alerts its owners
