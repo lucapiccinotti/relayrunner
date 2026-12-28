@@ -6,13 +6,26 @@ import {
   type ChatAlert,
   type ChatKind,
 } from "@relayrunner/email/catalog";
-import { PlusIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  EllipsisIcon,
+  PlusIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { timeAgo } from "@/lib/activity";
 import { errorText } from "@/lib/api";
 import {
@@ -155,8 +168,6 @@ function ChannelRow({
   onChange: (channel: ChatChannel) => void;
   onRemove: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [alerts, setAlerts] = useState(channel.alerts);
   const { pending, notice, run } = useAction();
   const name = CHAT_NAMES[channel.kind];
   // A paused chat starts again once a message arrives, so Resume and Send a test are the same call.
@@ -178,59 +189,74 @@ function ChannelRow({
       onChange(await pauseChatChannel(channel.id));
       return null;
     });
+  const save = (alerts: ChatAlert[]) =>
+    run(async () => {
+      onChange(await setChatAlerts(channel.id, alerts));
+      return null;
+    });
+  const remove = () =>
+    run(async () => {
+      await removeChatChannel(channel.id);
+      onRemove();
+      return null;
+    });
+  const when = channel.pausedAt
+    ? `Paused ${timeAgo(channel.pausedAt)}`
+    : channel.lastSentAt && `Last message ${timeAgo(channel.lastSentAt)}`;
   return (
     <div className="grid gap-3 px-4 py-3 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="font-medium">{name}</span>
-        <span className="min-w-0 break-all text-muted-foreground">
-          {channel.kind === "telegram" ? channel.hint : `webhook ending ${channel.hint}`}
-        </span>
-        <ChannelStatus channel={channel} />
-        {manager && (
-          <div className="flex flex-wrap gap-1.5 max-sm:basis-full sm:ml-auto">
-            {channel.pausedAt ? (
-              <Button size="xs" variant="outline" disabled={pending} onClick={test}>
-                Resume
-              </Button>
-            ) : (
-              <>
-                <Button size="xs" variant="outline" disabled={pending} onClick={test}>
-                  Send a test
-                </Button>
-                <Button size="xs" variant="outline" disabled={pending} onClick={pause}>
-                  Pause
-                </Button>
-              </>
-            )}
-            <Button
-              size="xs"
-              variant="outline"
-              aria-expanded={editing}
-              onClick={() => {
-                setAlerts(channel.alerts);
-                setEditing(!editing);
-              }}
-            >
-              {editing ? "Close" : "Edit"}
-            </Button>
+        <div className="grid min-w-0 gap-1 max-sm:basis-full">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium">{name}</span>
+            <span className="min-w-0 break-all text-muted-foreground">
+              {channel.kind === "telegram" ? channel.hint : `webhook ending ${channel.hint}`}
+            </span>
+            <ChannelStatus channel={channel} />
           </div>
-        )}
-      </div>
-      {!editing && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {channel.alerts.map((id) => (
-            // An alert this build doesn't know yet has no name to show.
-            <Badge key={id} variant="outline">
-              {CHAT_ALERTS[id]?.label ?? id}
-            </Badge>
-          ))}
-          <span className="text-xs text-muted-foreground">
-            {channel.pausedAt
-              ? `Paused ${timeAgo(channel.pausedAt)}`
-              : channel.lastSentAt && `Last message ${timeAgo(channel.lastSentAt)}`}
-          </span>
+          {when && <span className="text-xs text-muted-foreground">{when}</span>}
         </div>
-      )}
+        <div className="flex flex-wrap items-center gap-1.5 max-sm:basis-full sm:ml-auto">
+          <AlertsMenu channel={channel} manager={manager} pending={pending} onSave={save} />
+          {manager && (
+            <>
+              {channel.pausedAt ? (
+                <Button size="xs" variant="outline" disabled={pending} onClick={test}>
+                  Resume
+                </Button>
+              ) : (
+                <>
+                  <Button size="xs" variant="outline" disabled={pending} onClick={test}>
+                    Send a test
+                  </Button>
+                  <Button size="xs" variant="outline" disabled={pending} onClick={pause}>
+                    Pause
+                  </Button>
+                </>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    className="text-muted-foreground"
+                    aria-label={`More actions for ${name}`}
+                    disabled={pending}
+                  >
+                    <EllipsisIcon aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem variant="destructive" onSelect={() => void remove()}>
+                    <Trash2Icon aria-hidden />
+                    Remove
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
+        </div>
+      </div>
       {channel.error && (
         <p className="flex items-start gap-2 text-destructive">
           <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
@@ -240,43 +266,70 @@ function ChannelRow({
           </span>
         </p>
       )}
-      {editing && (
-        <>
-          <AlertChoices alerts={alerts} onChange={setAlerts} disabled={pending} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              disabled={pending || !alerts.length}
-              onClick={() =>
-                run(async () => {
-                  onChange(await setChatAlerts(channel.id, alerts));
-                  setEditing(false);
-                  return null;
-                })
-              }
-            >
-              Save
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-destructive"
-              disabled={pending}
-              onClick={() =>
-                run(async () => {
-                  await removeChatChannel(channel.id);
-                  onRemove();
-                  return null;
-                })
-              }
-            >
-              Remove
-            </Button>
-          </div>
-        </>
-      )}
       <NoticeText notice={notice} />
     </div>
+  );
+}
+
+/** Which alerts the chat gets. Changes save together when the menu closes, as one Activity entry. */
+function AlertsMenu({
+  channel,
+  manager,
+  pending,
+  onSave,
+}: {
+  channel: ChatChannel;
+  manager: boolean;
+  pending: boolean;
+  onSave: (alerts: ChatAlert[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(channel.alerts);
+  const alerts = open || pending ? draft : channel.alerts;
+  const count = CHAT_ALERT_IDS.filter((id) => alerts.includes(id)).length;
+  function change(next: boolean) {
+    setOpen(next);
+    if (next) return setDraft(channel.alerts);
+    const same =
+      draft.length === channel.alerts.length && draft.every((id) => channel.alerts.includes(id));
+    if (!same) onSave(draft);
+  }
+  return (
+    <Popover open={open} onOpenChange={change}>
+      <PopoverTrigger asChild>
+        <Button size="xs" variant="outline" disabled={pending}>
+          {count === CHAT_ALERT_IDS.length
+            ? "All alerts"
+            : `${count} of ${CHAT_ALERT_IDS.length} alerts`}
+          <ChevronDownIcon aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="grid w-60 p-1"
+        aria-label={`Alerts to post to ${CHAT_NAMES[channel.kind]}`}
+      >
+        {CHAT_ALERT_IDS.map((id) => {
+          const on = draft.includes(id);
+          return (
+            <label
+              key={id}
+              className="flex cursor-pointer gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent has-disabled:cursor-default"
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-[var(--color-go)]"
+                checked={on}
+                // The API refuses a chat with no alerts, so the last one stays on.
+                disabled={!manager || (on && draft.length === 1)}
+                onChange={() => setDraft(on ? draft.filter((each) => each !== id) : [...draft, id])}
+              />
+              {CHAT_ALERTS[id].label}
+            </label>
+          );
+        })}
+      </PopoverContent>
+    </Popover>
   );
 }
 
