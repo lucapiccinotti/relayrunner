@@ -123,8 +123,8 @@ export const CHAT_NAMES: Record<ChatKind, string> = {
 };
 
 /**
- * What a workspace can post to a chat, in the order the dashboard lists it: the alerts its owners
- * and admins get by email.
+ * What a workspace can post to a chat, in the order the dashboard lists it: the alerts and the weekly
+ * digest its owners and admins get by email.
  */
 export const CHAT_ALERTS = {
   "long-wait": NOTIFICATION_TYPES["long-wait"],
@@ -134,6 +134,10 @@ export const CHAT_ALERTS = {
   "integration-problem": {
     label: "Integration problems",
     description: "When the GitHub App, a provider connection or another chat stops working.",
+  },
+  "weekly-digest": {
+    label: NOTIFICATION_TYPES["weekly-digest"].label,
+    description: "On Mondays, last week's CI minutes, spend and what changed.",
   },
 } as const satisfies Partial<Record<NotificationType, { label: string; description: string }>>;
 export type ChatAlert = keyof typeof CHAT_ALERTS;

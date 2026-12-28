@@ -6,7 +6,8 @@
  *
  * Bot tokens and webhooks are sealed like provider tokens and never come back out. Adding a chat
  * posts to it first, so a wrong one isn't saved. A chat that takes nothing for days pauses, and its
- * workspace hears about it (src/operator/integration-issues.ts). A test that arrives starts it again.
+ * workspace hears about it (src/operator/integration-issues.ts). An owner or admin can pause one too.
+ * Either way, a test that arrives starts it again.
  */
 import {
   CHAT_ALERT_IDS,
@@ -47,7 +48,7 @@ export type ChatChannelView = {
   alerts: ChatAlert[];
   lastSentAt: string | null;
   error: string | null;
-  /** When it stopped posting, after failing for days. */
+  /** When it stopped posting: someone paused it, or it failed for days. */
   pausedAt: string | null;
 };
 
@@ -110,7 +111,7 @@ export async function addChatChannel(
   await db.run(sql`
     insert into ${table}
       (id, workspace_id, kind, target, hint, alerts, created_by, last_sent_at, created_at, updated_at)
-    select ${id}, ${workspace.id}, ${target.kind}, ${sealed}, ${targetHint(target)},
+    select ${id}, ${workspace.id}, ${target.kind}, ${sealed}, ${sent.chat ?? targetHint(target)},
       ${JSON.stringify(inOrder(input.alerts))}, ${userId}, ${now}, ${now}, ${now}
     where (select count(*) from ${table} where ${table.workspaceId} = ${workspace.id})
       < ${MAX_CHANNELS}`);
@@ -144,7 +145,26 @@ export async function removeChatChannel(db: Db, workspaceId: string, id: string)
   return row.kind;
 }
 
-/** Posts a test message to a saved chat. One that arrives starts a paused chat again. */
+/**
+ * Stops posting to a chat until a test starts it again. Its failures are forgotten, so only a chat
+ * that paused over them counts as a problem. Answers whether it was still on, for Activity.
+ */
+export async function pauseChatChannel(db: Db, workspaceId: string, id: string) {
+  const [paused] = await db
+    .update(table)
+    .set({ pausedAt: new Date(), error: null, failingSince: null })
+    .where(and(own(workspaceId, id), isNull(table.pausedAt)))
+    .returning();
+  return {
+    channel: present(paused ?? (await find(db, workspaceId, id))),
+    changed: Boolean(paused),
+  };
+}
+
+/**
+ * Posts a test message to a saved chat. One that arrives starts a paused chat again, which `resumed`
+ * says.
+ */
 export async function testChatChannel(
   env: Env,
   db: Db,
@@ -152,8 +172,15 @@ export async function testChatChannel(
   id: string,
 ) {
   const row = await find(db, workspace.id, id);
-  const sent = await sendToChannel(env, db, row, `A test from ${workspace.name} on RelayRunner.`);
-  return { sent, channel: present(await find(db, workspace.id, id)) };
+  const sent = await sendToChannel(
+    env,
+    db,
+    row,
+    `A test from ${workspace.name} on RelayRunner.`,
+    true,
+  );
+  const channel = present(await find(db, workspace.id, id));
+  return { sent, channel, resumed: Boolean(row.pausedAt) && !channel.pausedAt };
 }
 
 /** Posts to a saved chat and notes how it went. Never throws: an alert's email still goes out. */
@@ -162,13 +189,14 @@ export async function sendToChannel(
   db: Db,
   row: ChatChannel,
   text: string,
+  isTest = false,
 ): Promise<ChatResult> {
   try {
     const target = JSON.parse(
       await openToken(env, row.workspaceId, CHAT_PURPOSE, row.target),
     ) as ChatTarget;
     const sent = await postToChat(target, text);
-    await recordPost(db, row.id, sent);
+    await recordPost(db, row.id, sent, isTest);
     if (!sent.ok)
       log.warn("chat.not_sent", "a chat didn't take an alert", {
         workspaceId: row.workspaceId,
@@ -190,9 +218,10 @@ export async function sendToChannel(
 /**
  * Notes how a post went, and pauses a chat nothing has reached for FAILING_DAYS. Alerts can be days
  * apart, so unlike an export's, a gap between two failures doesn't start the count over: only a
- * message that arrives does.
+ * message that arrives does. Only a test starts a paused chat again: an alert that was on its way when
+ * someone paused the chat changes nothing.
  */
-async function recordPost(db: Db, id: string, sent: ChatResult) {
+async function recordPost(db: Db, id: string, sent: ChatResult, isTest: boolean) {
   const now = Date.now();
   const since = sql`coalesce(${table.failingSince}, ${now})`;
   const stale = sql`${since} <= ${now - FAILING_DAYS * DAY_MS}`;
@@ -200,14 +229,21 @@ async function recordPost(db: Db, id: string, sent: ChatResult) {
     .update(table)
     .set(
       sent.ok
-        ? { lastSentAt: new Date(now), error: null, failingSince: null, pausedAt: null }
+        ? {
+            lastSentAt: new Date(now),
+            error: null,
+            failingSince: null,
+            pausedAt: null,
+            // A Telegram chat can be renamed.
+            ...(sent.chat && { hint: sent.chat }),
+          }
         : {
             error: sent.error,
             failingSince: since,
             pausedAt: sql`case when ${table.pausedAt} is null and ${stale} then ${now} else ${table.pausedAt} end`,
           },
     )
-    .where(eq(table.id, id));
+    .where(and(eq(table.id, id), isTest ? undefined : isNull(table.pausedAt)));
 }
 
 /** An alert in words, as its email says it, for the kind it falls under. */

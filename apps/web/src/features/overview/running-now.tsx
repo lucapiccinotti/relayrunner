@@ -11,11 +11,14 @@ import { getLiveJobs, NO_LIVE_JOBS } from "@/lib/live-jobs";
 import { machinesQuery } from "@/lib/machines";
 import { queryClient } from "@/lib/query";
 import { hasOwnRunner, jobs, runningSummary } from "@/lib/running-now";
+import { currentStep, getJobSteps } from "@/lib/runs";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
 import { cn } from "@/lib/utils";
 
 // Once a minute, to keep the database load down.
 const REFRESH_MS = 60_000;
+// Each open row asks GitHub for its job, out of the 5,000 calls an hour an installation has.
+const STEP_REFRESH_MS = 30_000;
 const SHOWN = 3;
 const OPEN_FLAG = "relayrunner:overview:running-now-open";
 
@@ -133,10 +136,14 @@ export function RunningNow() {
             job={job}
             from={job.startedAt}
             detail={
-              <span className="truncate">
-                {job.repository}
-                <PublicRepoMark repository={job.repository} /> · {envs.get(job.environment)?.label}
-              </span>
+              <>
+                <span className="truncate">
+                  {job.repository}
+                  <PublicRepoMark repository={job.repository} /> ·{" "}
+                  {envs.get(job.environment)?.label}
+                </span>
+                <CurrentStep jobId={job.id} />
+              </>
             }
           />
         ))}
@@ -147,5 +154,32 @@ export function RunningNow() {
           .slice(0, SHOWN)
           .map((job) => <QueuedRow key={job.id} job={job} live={live} machines={machines} />)}
     </Card>
+  );
+}
+
+/** The step a running job is on, asked of GitHub while its row shows. Nothing when that isn't known. */
+function CurrentStep({ jobId }: { jobId: number }) {
+  // As a running job's own panel reads them (run-sheet.tsx).
+  const { data, refetch } = useQuery({
+    queryKey: ["job-steps", jobId, false],
+    queryFn: () => getJobSteps(jobId),
+    staleTime: STEP_REFRESH_MS / 2,
+    retry: false,
+  });
+  useLiveRefresh(refetch, { intervalMs: STEP_REFRESH_MS, enabled: !authDisabled });
+  const step = currentStep(data ?? null);
+  if (!step) return null;
+  return (
+    // On phones the step gets a line of its own.
+    <span className="flex min-w-0 max-sm:basis-full" title={step.name}>
+      <span aria-hidden className="mr-1.5 max-sm:hidden">
+        ·
+      </span>
+      <span className="truncate">{step.name}</span>
+      <span className="shrink-0 whitespace-pre tabular-nums">
+        {" "}
+        ({step.at} of {step.of})
+      </span>
+    </span>
   );
 }
