@@ -48,7 +48,7 @@ Adding a chat posts a first message there, and saves the chat once that message 
 
 A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why. After three days or more without one getting through, the chat pauses and owners and admins get an email. Fix the bot or webhook, then press **Send a test** to start it again. If the token or webhook URL changed, remove the chat and add it again.
 
-**Failed jobs** only go to chats, and they're off until you turn them on. Every 15 minutes, a chat that asks for them gets one message with the jobs that failed on a repo's default branch, with links to the first 5. Runs for pull requests aren't included.
+**Failed jobs** only go to chats, and they're off until you turn them on. About a minute after a run on a repo's default branch ends, a chat that asks for them gets one message with the jobs that failed, with links to the first 5. In a run that goes on for longer, a failed job waits up to 30 minutes for the others. Runs for pull requests aren't included.
 
 ## Ask an agent or the CLI
 
