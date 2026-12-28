@@ -7,7 +7,7 @@ export const sampleChatChannels = (): ChatChannel[] => [
   {
     id: "sample-telegram",
     kind: "telegram",
-    hint: "-1001234567890",
+    hint: "Acme deploys",
     alerts: ["long-wait", "runner-offline"],
     lastSentAt: ago(2),
     error: null,

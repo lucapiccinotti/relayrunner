@@ -83,6 +83,20 @@ describe("adding a chat", () => {
     });
   });
 
+  test("shows a Telegram chat by the name its messages come back with", async () => {
+    const says = (chat: unknown) => () => Response.json({ ok: true, result: { chat } });
+    answer = says({ id: -1001234567890, type: "supergroup", title: "Acme deploys" });
+    const { id, hint } = await added(telegram, ["long-wait"]);
+    expect(hint).toBe("Acme deploys");
+    answer = says({ id: -1001234567890, type: "supergroup", title: "Acme CI" });
+    await testing.call(env, `/chat-channels/${id}/test`, cookie, {});
+    expect(await list()).toMatchObject([{ hint: "Acme CI" }]);
+    // An answer without a chat keeps the name it had.
+    answer = () => new Response("{}");
+    await testing.call(env, `/chat-channels/${id}/test`, cookie, {});
+    expect(await list()).toMatchObject([{ hint: "Acme CI" }]);
+  });
+
   test("one that doesn't take the message isn't saved", async () => {
     answer = () =>
       Response.json({ ok: false, description: "Bad Request: chat not found" }, { status: 400 });
@@ -134,6 +148,81 @@ describe("adding a chat", () => {
     const refused = await add({ kind: "discord", url: `${url}?thread_id=x` }, ["long-wait"]);
     expect(refused.status).toBe(400);
     expect(posts).toHaveLength(1);
+  });
+});
+
+describe("finding a bot's Telegram chats", () => {
+  const find = (token = TOKEN, as = cookie) =>
+    testing.call(env, "/chat-channels/telegram-chats", as, { token });
+  const urls: string[] = [];
+  const telegramSays = (updates: unknown, status = 200) => {
+    urls.length = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return url.endsWith("/getMe")
+        ? Response.json({ ok: true, result: { id: 1, username: "acme_ci_bot" } })
+        : Response.json(updates, { status });
+    });
+  };
+  const ada = { id: 42, type: "private", first_name: "Ada", last_name: "L" };
+  const group = { id: -5, type: "group", title: "CI" };
+  const ops = { id: -1001, type: "supergroup", title: "Ops" };
+  const news = { id: -1002, type: "channel", title: "News" };
+  const member = (chat: unknown, status: string) => ({
+    my_chat_member: { chat, new_chat_member: { status } },
+  });
+
+  test("lists each once, the latest first, without the ones it left", async () => {
+    telegramSays({
+      ok: true,
+      result: [
+        { update_id: 1, message: { chat: ada, text: "/start" } },
+        { update_id: 2, ...member(ops, "member") },
+        { update_id: 3, ...member(news, "administrator") },
+        { update_id: 4, message: { chat: group, migrate_to_chat_id: -1001 } },
+        { update_id: 5, channel_post: { chat: news } },
+        { update_id: 6, message: { chat: ada } },
+        { update_id: 7, ...member({ ...ops, id: -1003 }, "member") },
+        { update_id: 8, ...member({ ...ops, id: -1003 }, "kicked") },
+        { update_id: 9, something_new: { chat: "?" } },
+        { update_id: 10, message: { chat: { id: "?" } } },
+      ],
+    });
+    const response = await find();
+    expect(await response.json()).toEqual({
+      bot: "acme_ci_bot",
+      chats: [
+        { id: "42", name: "Ada L", type: "private" },
+        { id: "-1002", name: "News", type: "channel" },
+        { id: "-1001", name: "Ops", type: "supergroup" },
+      ],
+    });
+    // No offset or allowed_updates: either would change what the bot's other reader gets.
+    expect(urls.sort()).toEqual([
+      `https://api.telegram.org/bot${TOKEN}/getMe`,
+      `https://api.telegram.org/bot${TOKEN}/getUpdates`,
+    ]);
+    expect(await list()).toEqual([]);
+  });
+
+  test("names the bot, but no chats, when another program reads its messages", async () => {
+    telegramSays({ ok: false, description: "Conflict" }, 409);
+    expect(await (await find()).json()).toEqual({ bot: "acme_ci_bot", chats: null });
+  });
+
+  test("says why it can't, without the token", async () => {
+    telegramSays({ ok: false, description: "no" }, 401);
+    const text = await (await find()).text();
+    expect(text).toContain("Telegram doesn't know that bot token.");
+    expect(text).not.toContain(TOKEN);
+  });
+
+  test("calls nothing for what isn't a token, or for a member", async () => {
+    telegramSays({ ok: true, result: [] });
+    expect((await find("1/../x")).status).toBe(400);
+    const { cookie: theirs } = await testing.joinWorkspace(env, workspace.id, "member");
+    expect((await find(TOKEN, theirs)).status).toBe(403);
+    expect(urls).toEqual([]);
   });
 });
 
