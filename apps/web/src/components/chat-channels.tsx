@@ -6,17 +6,32 @@ import {
   type ChatAlert,
   type ChatKind,
 } from "@relayrunner/email/catalog";
-import { PlusIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  EllipsisIcon,
+  PlusIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { timeAgo } from "@/lib/activity";
 import { errorText } from "@/lib/api";
 import {
   addChatChannel,
   type ChatChannel,
+  pauseChatChannel,
   removeChatChannel,
   setChatAlerts,
   testChatChannel,
@@ -39,7 +54,8 @@ export function ChatChannelsCard({
   manager: boolean;
 }) {
   const [channels, setChannels] = useState(loaded);
-  const [adding, setAdding] = useState(false);
+  // The kind the form opens on, while adding one.
+  const [adding, setAdding] = useState<ChatKind | null>(null);
   const update = (next: ChatChannel) =>
     setChannels(channels.map((channel) => (channel.id === next.id ? next : channel)));
   return (
@@ -47,10 +63,37 @@ export function ChatChannelsCard({
       <CardHeader className="px-4 py-4">
         <CardTitle className="text-sm">Chat</CardTitle>
         <CardDescription>
-          Post {workspace}'s alerts to Telegram, Slack or Discord.
+          {summary(channels, workspace)} Problems are checked every 15 minutes.
           {!manager && " An owner or admin can change this."}
         </CardDescription>
       </CardHeader>
+      {!channels.length && !adding && (
+        <ul className="grid gap-3 px-4 py-4 sm:grid-cols-3">
+          {CHAT_KINDS.map((kind) => (
+            <li
+              key={kind}
+              className="flex flex-col items-start gap-2 rounded-lg border border-line-soft p-3 text-sm"
+            >
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">{CHAT_NAMES[kind]}</span>
+                <Badge variant="idle">Not connected</Badge>
+              </div>
+              <p className="text-muted-foreground">{NEEDS[kind]}</p>
+              {manager && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="mt-auto"
+                  aria-label={`Connect ${CHAT_NAMES[kind]}`}
+                  onClick={() => setAdding(kind)}
+                >
+                  Connect
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {channels.map((channel) => (
         <ChannelRow
           key={channel.id}
@@ -63,22 +106,40 @@ export function ChatChannelsCard({
       {manager &&
         (adding ? (
           <AddChannel
+            initial={adding}
             onAdd={(channel) => {
               setChannels([...channels, channel]);
-              setAdding(false);
+              setAdding(null);
             }}
-            onCancel={() => setAdding(false)}
+            onCancel={() => setAdding(null)}
           />
         ) : (
-          <div className="px-4 py-3">
-            <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-              <PlusIcon aria-hidden />
-              Add a chat
-            </Button>
-          </div>
+          channels.length > 0 && (
+            <div className="px-4 py-3">
+              <Button size="sm" variant="outline" onClick={() => setAdding("telegram")}>
+                <PlusIcon aria-hidden />
+                Add a chat
+              </Button>
+            </div>
+          )
         ))}
     </Card>
   );
+}
+
+const NEEDS: Record<ChatKind, string> = {
+  telegram: "Your own bot's token and a chat ID.",
+  slack: "An incoming webhook for a channel.",
+  discord: "A channel's webhook.",
+};
+
+function summary(channels: ChatChannel[], workspace: string) {
+  if (!channels.length) return `Post ${workspace}'s alerts to a chat too.`;
+  const on = channels.filter((channel) => !channel.pausedAt).length;
+  const chats = (n: number) => (n === 1 ? "1 chat" : `${n} chats`);
+  return on === channels.length
+    ? `${workspace}'s alerts go to ${chats(on)}.`
+    : `${workspace}'s alerts go to ${on} of ${chats(channels.length)}.`;
 }
 
 /** Runs one change at a time and keeps what it said. */
@@ -110,118 +171,192 @@ function ChannelRow({
   onChange: (channel: ChatChannel) => void;
   onRemove: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [alerts, setAlerts] = useState(channel.alerts);
   const { pending, notice, run } = useAction();
   const name = CHAT_NAMES[channel.kind];
-  const count = channel.alerts.length;
+  // A paused chat starts again once a message arrives, so Resume and Send a test are the same call.
+  const test = () =>
+    run(async () => {
+      const { sent, channel: next } = await testChatChannel(channel.id);
+      onChange(next);
+      // A failed one shows below, as any failed message does.
+      if (!sent.ok) return null;
+      return {
+        ok: true,
+        text: channel.pausedAt
+          ? `Alerts go to ${name} again. A test message says so there.`
+          : `Sent. Check ${name}.`,
+      };
+    });
+  const pause = () =>
+    run(async () => {
+      onChange(await pauseChatChannel(channel.id));
+      return null;
+    });
+  const save = (alerts: ChatAlert[]) =>
+    run(async () => {
+      onChange(await setChatAlerts(channel.id, alerts));
+      return null;
+    });
+  const remove = () =>
+    run(async () => {
+      await removeChatChannel(channel.id);
+      onRemove();
+      return null;
+    });
+  const when = channel.pausedAt
+    ? `Paused ${timeAgo(channel.pausedAt)}`
+    : channel.lastSentAt && `Last message ${timeAgo(channel.lastSentAt)}`;
   return (
     <div className="grid gap-3 px-4 py-3 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span
-          aria-hidden
-          className={cn("size-2 shrink-0 rounded-full", channel.error ? "bg-destructive" : "bg-go")}
-        />
-        <span className="font-medium">{name}</span>
-        <span className="min-w-0 text-muted-foreground max-sm:order-last max-sm:basis-full">
-          {channel.kind === "telegram" ? channel.hint : `webhook ending ${channel.hint}`} · {count}{" "}
-          {count === 1 ? "alert" : "alerts"}
-          {channel.lastSentAt && ` · last sent ${timeAgo(channel.lastSentAt)}`}
-        </span>
-        {manager && (
-          <Button
-            size="xs"
-            variant="outline"
-            className="ml-auto"
-            aria-expanded={editing}
-            onClick={() => {
-              setAlerts(channel.alerts);
-              setEditing(!editing);
-            }}
-          >
-            {editing ? "Close" : "Edit"}
-          </Button>
-        )}
+        <div className="grid min-w-0 gap-1 max-sm:basis-full">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium">{name}</span>
+            <span className="min-w-0 break-all text-muted-foreground">
+              {channel.kind === "telegram" ? channel.hint : `webhook ending ${channel.hint}`}
+            </span>
+            <ChannelStatus channel={channel} />
+          </div>
+          {when && <span className="text-xs text-muted-foreground">{when}</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 max-sm:basis-full sm:ml-auto">
+          <AlertsMenu channel={channel} manager={manager} pending={pending} onSave={save} />
+          {manager && (
+            <>
+              {channel.pausedAt ? (
+                <Button size="xs" variant="outline" disabled={pending} onClick={test}>
+                  Resume
+                </Button>
+              ) : (
+                <>
+                  <Button size="xs" variant="outline" disabled={pending} onClick={test}>
+                    Send a test
+                  </Button>
+                  <Button size="xs" variant="outline" disabled={pending} onClick={pause}>
+                    Pause
+                  </Button>
+                </>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    className="text-muted-foreground"
+                    aria-label={`More actions for ${name}`}
+                    disabled={pending}
+                  >
+                    <EllipsisIcon aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem variant="destructive" onSelect={() => void remove()}>
+                    <Trash2Icon aria-hidden />
+                    Remove
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
+        </div>
       </div>
       {channel.error && (
         <p className="flex items-start gap-2 text-destructive">
           <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span>
-            {channel.pausedAt
-              ? `Paused ${timeAgo(channel.pausedAt)}, after days without a message getting through. ${channel.error} Send a test to start again.`
-              : `The last message didn't arrive. ${channel.error}`}
+            The last message didn't arrive. {channel.error}
+            {channel.pausedAt && " Fix that, then resume."}
           </span>
         </p>
-      )}
-      {editing && (
-        <>
-          <AlertChoices alerts={alerts} onChange={setAlerts} disabled={pending} />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              disabled={pending || !alerts.length}
-              onClick={() =>
-                run(async () => {
-                  onChange(await setChatAlerts(channel.id, alerts));
-                  setEditing(false);
-                  return null;
-                })
-              }
-            >
-              Save
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() =>
-                run(async () => {
-                  const { sent, channel: next } = await testChatChannel(channel.id);
-                  onChange(next);
-                  // A failed one shows above, as any failed message does.
-                  if (!sent.ok) return null;
-                  return {
-                    ok: true,
-                    text: channel.pausedAt
-                      ? `Sent. Alerts go to ${name} again.`
-                      : `Sent. Check ${name}.`,
-                  };
-                })
-              }
-            >
-              Send a test
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-destructive"
-              disabled={pending}
-              onClick={() =>
-                run(async () => {
-                  await removeChatChannel(channel.id);
-                  onRemove();
-                  return null;
-                })
-              }
-            >
-              Remove
-            </Button>
-          </div>
-        </>
       )}
       <NoticeText notice={notice} />
     </div>
   );
 }
 
+/** Which alerts the chat gets. Changes save together when the menu closes, as one Activity entry. */
+function AlertsMenu({
+  channel,
+  manager,
+  pending,
+  onSave,
+}: {
+  channel: ChatChannel;
+  manager: boolean;
+  pending: boolean;
+  onSave: (alerts: ChatAlert[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(channel.alerts);
+  const alerts = open || pending ? draft : channel.alerts;
+  const count = CHAT_ALERT_IDS.filter((id) => alerts.includes(id)).length;
+  function change(next: boolean) {
+    setOpen(next);
+    if (next) return setDraft(channel.alerts);
+    const same =
+      draft.length === channel.alerts.length && draft.every((id) => channel.alerts.includes(id));
+    if (!same) onSave(draft);
+  }
+  return (
+    <Popover open={open} onOpenChange={change}>
+      <PopoverTrigger asChild>
+        <Button size="xs" variant="outline" disabled={pending}>
+          {count === CHAT_ALERT_IDS.length
+            ? "All alerts"
+            : `${count} of ${CHAT_ALERT_IDS.length} alerts`}
+          <ChevronDownIcon aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="grid w-60 p-1"
+        aria-label={`Alerts to post to ${CHAT_NAMES[channel.kind]}`}
+      >
+        {CHAT_ALERT_IDS.map((id) => {
+          const on = draft.includes(id);
+          return (
+            <label
+              key={id}
+              className="flex cursor-pointer gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent has-disabled:cursor-default"
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-[var(--color-go)]"
+                checked={on}
+                // The API refuses a chat with no alerts, so the last one stays on.
+                disabled={!manager || (on && draft.length === 1)}
+                onChange={() => setDraft(on ? draft.filter((each) => each !== id) : [...draft, id])}
+              />
+              {CHAT_ALERTS[id].label}
+            </label>
+          );
+        })}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function ChannelStatus({ channel }: { channel: ChatChannel }) {
+  if (channel.pausedAt) return <Badge variant="paused">Paused</Badge>;
+  if (channel.error)
+    return (
+      <Badge variant="outline" className="border-destructive text-destructive">
+        Failing
+      </Badge>
+    );
+  return null;
+}
+
 function AddChannel({
+  initial,
   onAdd,
   onCancel,
 }: {
+  initial: ChatKind;
   onAdd: (channel: ChatChannel) => void;
   onCancel: () => void;
 }) {
-  const [kind, setKind] = useState<ChatKind>("telegram");
+  const [kind, setKind] = useState(initial);
   const [token, setToken] = useState("");
   const [chat, setChat] = useState("");
   const [url, setUrl] = useState("");

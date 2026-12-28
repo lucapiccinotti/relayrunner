@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   addChatChannel,
   listChatChannels,
+  pauseChatChannel,
   removeChatChannel,
   setChatAlerts,
   testChatChannel,
@@ -72,6 +73,28 @@ export const chatChannelRoutes = new Hono<AppEnv>()
     });
     return c.json({ removed: true });
   })
-  .post("/:id/test", async (c) =>
-    c.json(await testChatChannel(c.env, c.var.db, c.var.workspace, c.req.param("id"))),
-  );
+  .post("/:id/pause", async (c) => {
+    const { workspace, db } = c.var;
+    const { channel, changed } = await pauseChatChannel(db, workspace.id, c.req.param("id"));
+    if (changed)
+      await recordChange(c, workspace.id, {
+        type: "settings.chat_channel",
+        data: { chat: channel.kind, change: "paused" },
+      });
+    return c.json(channel);
+  })
+  .post("/:id/test", async (c) => {
+    const { workspace, db } = c.var;
+    const { sent, channel, resumed } = await testChatChannel(
+      c.env,
+      db,
+      workspace,
+      c.req.param("id"),
+    );
+    if (resumed)
+      await recordChange(c, workspace.id, {
+        type: "settings.chat_channel",
+        data: { chat: channel.kind, change: "resumed" },
+      });
+    return c.json({ sent, channel });
+  });

@@ -11,7 +11,7 @@ export type ChatChannel = {
   lastSentAt: string | null;
   /** Why the last message didn't arrive. */
   error: string | null;
-  /** When it stopped posting, after failing for days. A test that arrives starts it again. */
+  /** When it stopped posting: paused here, or failing for days. A test that arrives starts it again. */
   pausedAt: string | null;
 };
 
@@ -36,6 +36,10 @@ export function setChatAlerts(id: string, alerts: ChatAlert[]) {
     method: "PUT",
     body: JSON.stringify({ alerts }),
   });
+}
+
+export function pauseChatChannel(id: string) {
+  return api<ChatChannel>(`/chat-channels/${id}/pause`, { method: "POST", body: "{}" });
 }
 
 export function testChatChannel(id: string) {
