@@ -232,6 +232,7 @@ describe("a webhook of the workspace's own", () => {
         workspaceId: workspace.id,
         reminder: false,
         since: new Date(),
+        issueKeys: [],
         problem: {
           kind: "runner-offline",
           machine: "build-mac",
