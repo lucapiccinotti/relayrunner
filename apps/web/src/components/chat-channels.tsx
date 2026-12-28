@@ -23,6 +23,9 @@ import {
 } from "@/lib/chat-channels";
 import { cn } from "@/lib/utils";
 
+// Failed jobs can be many, so a chat only gets them once someone asks.
+const DEFAULT_ALERTS = CHAT_ALERT_IDS.filter((id) => id !== "failed-jobs");
+
 type Notice = { ok: boolean; text: string } | null;
 
 /** The chats the workspace posts its alerts to, and for owners and admins, the way to change them. */
@@ -222,7 +225,7 @@ function AddChannel({
   const [token, setToken] = useState("");
   const [chat, setChat] = useState("");
   const [url, setUrl] = useState("");
-  const [alerts, setAlerts] = useState<ChatAlert[]>(CHAT_ALERT_IDS);
+  const [alerts, setAlerts] = useState<ChatAlert[]>(DEFAULT_ALERTS);
   const { pending, notice, run } = useAction();
   const name = CHAT_NAMES[kind];
 

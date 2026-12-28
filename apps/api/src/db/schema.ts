@@ -2520,6 +2520,21 @@ export const chatChannel = sqliteTable(
   (table) => [index("chat_channel_workspace_idx").on(table.workspaceId)],
 );
 
+// The failed jobs each chat was sent (src/alerts/failed-job-claims.ts), for as long as they could be
+// found again.
+export const chatFailedJob = sqliteTable(
+  "chat_failed_job",
+  {
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => chatChannel.id, { onDelete: "cascade" }),
+    // GitHub's job id.
+    jobId: integer("job_id").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.jobId] })],
+);
+
 // A third-party runner provider account a workspace connected for real usage and billing
 // (src/providers/connections/billing): the read-only API token its owner or an admin pasted, encrypted with
 // PROVIDER_TOKEN_KEY (src/providers/connections/provider-tokens.ts). The token is never sent back; the dashboard sees
