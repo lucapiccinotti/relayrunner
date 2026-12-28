@@ -110,7 +110,7 @@ export async function addChatChannel(
   await db.run(sql`
     insert into ${table}
       (id, workspace_id, kind, target, hint, alerts, created_by, last_sent_at, created_at, updated_at)
-    select ${id}, ${workspace.id}, ${target.kind}, ${sealed}, ${targetHint(target)},
+    select ${id}, ${workspace.id}, ${target.kind}, ${sealed}, ${sent.chat ?? targetHint(target)},
       ${JSON.stringify(inOrder(input.alerts))}, ${userId}, ${now}, ${now}, ${now}
     where (select count(*) from ${table} where ${table.workspaceId} = ${workspace.id})
       < ${MAX_CHANNELS}`);
@@ -228,7 +228,14 @@ async function recordPost(db: Db, id: string, sent: ChatResult, isTest: boolean)
     .update(table)
     .set(
       sent.ok
-        ? { lastSentAt: new Date(now), error: null, failingSince: null, pausedAt: null }
+        ? {
+            lastSentAt: new Date(now),
+            error: null,
+            failingSince: null,
+            pausedAt: null,
+            // A Telegram chat can be renamed.
+            ...(sent.chat && { hint: sent.chat }),
+          }
         : {
             error: sent.error,
             failingSince: since,

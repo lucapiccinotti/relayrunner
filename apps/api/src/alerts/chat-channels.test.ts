@@ -81,6 +81,20 @@ describe("adding a chat", () => {
     });
   });
 
+  test("shows a Telegram chat by the name its messages come back with", async () => {
+    const says = (chat: unknown) => () => Response.json({ ok: true, result: { chat } });
+    answer = says({ id: -1001234567890, type: "supergroup", title: "Acme deploys" });
+    const { id, hint } = await added(telegram, ["long-wait"]);
+    expect(hint).toBe("Acme deploys");
+    answer = says({ id: -1001234567890, type: "supergroup", title: "Acme CI" });
+    await testing.call(env, `/chat-channels/${id}/test`, cookie, {});
+    expect(await list()).toMatchObject([{ hint: "Acme CI" }]);
+    // An answer without a chat keeps the name it had.
+    answer = () => new Response("{}");
+    await testing.call(env, `/chat-channels/${id}/test`, cookie, {});
+    expect(await list()).toMatchObject([{ hint: "Acme CI" }]);
+  });
+
   test("one that doesn't take the message isn't saved", async () => {
     answer = () =>
       Response.json({ ok: false, description: "Bad Request: chat not found" }, { status: 400 });
@@ -189,13 +203,15 @@ describe("finding a bot's Telegram chats", () => {
     expect(await list()).toEqual([]);
   });
 
-  test.each([
-    [409, "Another program reads this bot's messages"],
-    [401, "Telegram doesn't know that bot token."],
-  ])("says why it can't, on %i, without the token", async (status, message) => {
-    telegramSays({ ok: false, description: "no" }, status);
+  test("names the bot, but no chats, when another program reads its messages", async () => {
+    telegramSays({ ok: false, description: "Conflict" }, 409);
+    expect(await (await find()).json()).toEqual({ bot: "acme_ci_bot", chats: null });
+  });
+
+  test("says why it can't, without the token", async () => {
+    telegramSays({ ok: false, description: "no" }, 401);
     const text = await (await find()).text();
-    expect(text).toContain(message);
+    expect(text).toContain("Telegram doesn't know that bot token.");
     expect(text).not.toContain(TOKEN);
   });
 

@@ -6,7 +6,14 @@
  */
 import { AppError } from "@relayrunner/errors";
 import { z } from "zod";
-import { BAD_TOKEN, BOT_TOKEN, refusal, TIMEOUT_MS } from "./chat-send.ts";
+import {
+  BAD_TOKEN,
+  BOT_TOKEN,
+  refusal,
+  TelegramChatAnswer,
+  telegramChatName,
+  TIMEOUT_MS,
+} from "./chat-send.ts";
 
 export type TelegramChat = {
   id: string;
@@ -14,13 +21,8 @@ export type TelegramChat = {
   type: "private" | "group" | "supergroup" | "channel";
 };
 
-const Chat = z.object({
-  id: z.number(),
+const Chat = TelegramChatAnswer.extend({
   type: z.enum(["private", "group", "supergroup", "channel"]),
-  title: z.string().optional(),
-  first_name: z.string().optional(),
-  last_name: z.string().optional(),
-  username: z.string().optional(),
 });
 const Message = z.object({ chat: Chat, migrate_to_chat_id: z.number().optional() });
 const Update = z.object({
@@ -35,17 +37,24 @@ const Update = z.object({
 const Me = z.object({ result: z.object({ username: z.string() }) });
 const Updates = z.object({ result: z.array(Update) });
 
+const UNREADABLE = "Telegram sent an answer RelayRunner can't read.";
 const GONE = ["left", "kicked"];
 
-/** The bot's name, and the chats it can post to that it heard from, the latest first. */
+/**
+ * The bot's name, and the chats it can post to that it heard from, the latest first. The chats are
+ * null when another program reads the bot's messages: Telegram gives them to its webhook or to one
+ * reader at a time.
+ */
 export async function findTelegramChats(
   token: string,
-): Promise<{ bot: string; chats: TelegramChat[] }> {
+): Promise<{ bot: string; chats: TelegramChat[] | null }> {
   if (!BOT_TOKEN.test(token)) throw new AppError("CHAT_CHANNEL_INVALID", { message: BAD_TOKEN });
   const [me, updates] = await Promise.all([
     ask(token, "getMe", Me),
     ask(token, "getUpdates", Updates),
   ]);
+  if (!me) throw new AppError("CHAT_CHANNEL_REFUSED", { message: UNREADABLE });
+  if (!updates) return { bot: me.result.username, chats: null };
   const chats = new Map<number, TelegramChat>();
   for (const { message, channel_post: post, my_chat_member: member } of updates.result) {
     const chat = (message ?? post ?? member)?.chat;
@@ -55,18 +64,13 @@ export async function findTelegramChats(
     // A group that became a supergroup goes on under another ID.
     if (message?.migrate_to_chat_id) continue;
     if (member && GONE.includes(member.new_chat_member.status)) continue;
-    chats.set(chat.id, { id: String(chat.id), name: nameOf(chat), type: chat.type });
+    chats.set(chat.id, { id: String(chat.id), name: telegramChatName(chat), type: chat.type });
   }
   return { bot: me.result.username, chats: [...chats.values()].reverse() };
 }
 
-const nameOf = (chat: z.infer<typeof Chat>) =>
-  chat.title ||
-  [chat.first_name, chat.last_name].filter(Boolean).join(" ") ||
-  chat.username ||
-  String(chat.id);
-
-async function ask<T>(token: string, method: string, schema: z.ZodType<T>): Promise<T> {
+/** What Telegram answers, or null when it refuses because something else reads the bot's messages. */
+async function ask<T>(token: string, method: string, schema: z.ZodType<T>): Promise<T | null> {
   let response: Response;
   try {
     response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
@@ -77,22 +81,15 @@ async function ask<T>(token: string, method: string, schema: z.ZodType<T>): Prom
     // The error can hold the URL, and with it the token.
     throw new AppError("CHAT_CHANNEL_REFUSED", { message: "Couldn't reach Telegram." });
   }
-  // Telegram gives a bot's messages to its webhook or to one reader at a time.
   if (response.status === 409) {
     await response.body?.cancel();
-    throw new AppError("CHAT_CHANNEL_REFUSED", {
-      message:
-        "Another program reads this bot's messages, so its chats can't be listed. Enter the chat ID, or make a bot just for alerts.",
-    });
+    return null;
   }
   if (!response.ok)
     throw new AppError("CHAT_CHANNEL_REFUSED", {
       message: await refusal("telegram", "Telegram", response),
     });
   const answer = schema.safeParse(await response.json().catch(() => null));
-  if (!answer.success)
-    throw new AppError("CHAT_CHANNEL_REFUSED", {
-      message: "Telegram sent an answer RelayRunner can't read.",
-    });
+  if (!answer.success) throw new AppError("CHAT_CHANNEL_REFUSED", { message: UNREADABLE });
   return answer.data;
 }

@@ -41,7 +41,7 @@ Check the provider's status page first, then your plan limits and billing there.
 
 Your workspace can also post its alerts to Telegram, Slack or Discord. An owner or admin adds a chat in **Settings → Notifications → Chat** and picks which alerts go there:
 
-- **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) and add it to the group or channel. To get the messages yourself, start a chat with the bot instead. Then paste the bot's token, press **Find my chats** and pick one. It lists the chats the bot heard from in the last day. You can also enter a chat's ID, such as `-1001234567890`, or a public channel's name, such as `@your_channel`.
+- **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) and add it to the group or channel. To get the messages yourself, start a chat with the bot instead. Then paste the bot's token. The chats the bot heard from in the last day show up in a menu, and you pick one. If yours isn't there, press **Enter a chat ID** and type its ID, such as `-1001234567890`, or a public channel's name, such as `@your_channel`.
 - **Slack or Discord**: make an incoming webhook for the channel and paste its URL. To post to a Discord thread, add `?thread_id=` and the thread's ID to the end.
 
 Adding a chat posts a first message there, and saves the chat once that message arrives. The token or webhook is stored encrypted and never shown again. A workspace can post to up to 5 chats.
