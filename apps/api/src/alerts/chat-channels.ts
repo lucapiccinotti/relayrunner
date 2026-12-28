@@ -29,6 +29,7 @@ import {
   readTarget,
   targetHint,
 } from "./chat-send.ts";
+import { type OpenAlert, rememberAlerts } from "./open-chat-alerts.ts";
 
 /** The additional data a target is sealed with, so it can't be opened from another column. */
 export const CHAT_PURPOSE = "chat-channel";
@@ -216,6 +217,8 @@ export type ChatItem = {
   body: string;
   url: string;
   label: string;
+  /** What it's remembered by until the problem is over (resolved.ts). */
+  open: OpenAlert;
 };
 
 /** Posts each workspace's alerts to its chats: one message per chat, with the alerts it takes. */
@@ -233,7 +236,9 @@ export async function postAlerts(
     rows.map(async (row) => {
       const { name, items } = due.get(row.workspaceId)!;
       const wanted = items.filter(({ alert }) => row.alerts.includes(alert));
-      if (wanted.length) await sendToChannel(env, db, row, alertText(name, wanted));
+      if (!wanted.length) return;
+      const sent = await sendToChannel(env, db, row, alertText(name, wanted));
+      if (sent.ok) await rememberAlerts(db, row.id, wanted);
     }),
   );
 }

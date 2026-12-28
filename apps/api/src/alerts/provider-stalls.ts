@@ -90,6 +90,7 @@ export async function stallAlerts(db: Db, alerts: HealthAlert[]): Promise<Worksp
     return [
       {
         workspaceId,
+        issueKeys: stalls.map((stall) => stall.key).toSorted(),
         reminder: sharedReminder(stalls),
         since: new Date(Math.min(...stalls.map((stall) => stall.since.getTime()))),
         problem: {

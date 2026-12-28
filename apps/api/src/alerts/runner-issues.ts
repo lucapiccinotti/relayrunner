@@ -197,7 +197,7 @@ export async function runnerAlerts(db: Db, alerts: HealthAlert[]): Promise<Works
       ),
     );
   const byId = new Map(machines.map((machine) => [machine.id, machine]));
-  return due.flatMap(({ workspaceId, machineId, kind, reminder, since, error }) => {
+  return due.flatMap(({ key, workspaceId, machineId, kind, reminder, since, error }) => {
     const machine = byId.get(machineId);
     if (!machine) return [];
     let problem: WorkspaceProblem;
@@ -218,6 +218,6 @@ export async function runnerAlerts(db: Db, alerts: HealthAlert[]): Promise<Works
       case "removed":
         problem = { kind: "runner-removed", ...runner };
     }
-    return [{ workspaceId, reminder, since, problem }];
+    return [{ workspaceId, issueKeys: [key], reminder, since, problem }];
   });
 }

@@ -1,12 +1,14 @@
+import { sql } from "drizzle-orm";
 import type { ChatAlert } from "@relayrunner/email/catalog";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import type { WorkspaceAlert } from "../operator/health-issues.ts";
+import type { HealthIssueKind, WorkspaceAlert } from "../operator/health-issues.ts";
 import { findIntegrationProblems } from "../operator/integration-issues.ts";
 import * as testing from "../testing.ts";
 import type { ChatChannelView } from "./chat-channels.ts";
 import { postToChat } from "./chat-send.ts";
+import { postResolved } from "./resolved.ts";
 import { sendWorkspaceAlerts } from "./workspace-alerts.ts";
 
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
@@ -163,7 +165,13 @@ describe("alerts", () => {
   const alert = (
     problem: WorkspaceAlert["problem"],
     reminder: WorkspaceAlert["reminder"] = false,
-  ): WorkspaceAlert => ({ workspaceId: workspace.id, problem, reminder, since: new Date() });
+  ): WorkspaceAlert => ({
+    workspaceId: workspace.id,
+    issueKeys: [`${problem.kind}:${workspace.id}`],
+    problem,
+    reminder,
+    since: new Date(),
+  });
   const offline = () =>
     alert({
       kind: "runner-offline",
@@ -250,7 +258,137 @@ describe("alerts", () => {
     }
   });
 
+  describe("once over", () => {
+    const MIN = 60_000;
+    let start: number;
+    beforeEach(() => {
+      start = Date.now();
+    });
+    const key = (kind: string) => `${kind}:${workspace.id}`;
+    const at = (minute: number) => new Date(start + minute * MIN);
+    // The issue behind an alert, open or cleared at a minute.
+    const issue = (issueKey: string, clearedAt: number | null, kind: HealthIssueKind = "offline") =>
+      db
+        .insert(schema.healthIssue)
+        .values({
+          key: issueKey,
+          kind,
+          error: "x",
+          failures: 2,
+          firstFailedAt: at(0),
+          clearedAt: clearedAt === null ? null : at(clearedAt),
+        })
+        .onConflictDoUpdate({
+          target: schema.healthIssue.key,
+          set: { clearedAt: clearedAt === null ? null : at(clearedAt) },
+        });
+    const sweep = (minute: number) => postResolved(env, db, at(minute));
+    const texts = () => posts.map(({ body }) => body.text);
+    const told = async (alerts: WorkspaceAlert[]) => {
+      const since = at(0);
+      await sendWorkspaceAlerts(
+        env,
+        db,
+        alerts.map((each) => ({ ...each, since })),
+      );
+      posts.length = 0;
+      email.mockClear();
+    };
+
+    test("are told once, to the chats that heard of them, after 30 clear minutes", async () => {
+      await added(telegram, ["runner-offline"]);
+      await added({ kind: "slack", url: SLACK }, ["runner-problem"]);
+      await issue(key("runner-offline"), null);
+      await told([offline()]);
+      await sweep(15);
+      await issue(key("runner-offline"), 180);
+      await sweep(195);
+      // It dropped again in between, so it starts over.
+      await issue(key("runner-offline"), null);
+      await sweep(210);
+      expect(posts).toEqual([]);
+      await issue(key("runner-offline"), 240);
+      await Promise.all([sweep(270), sweep(270)]);
+      await sweep(285);
+      expect(texts()).toEqual(["[Acme] Resolved after 4 hours: build-mac is offline"]);
+      expect(email).not.toHaveBeenCalled();
+    });
+
+    test("come together, a reminder counting once, and wait for all of a provider's runners", async () => {
+      await added(telegram, ["runner-offline", "runner-problem", "long-wait"]);
+      const stalled: WorkspaceAlert = {
+        ...alert({
+          kind: "provider-stalled",
+          providerName: "Depot",
+          labels: ["a", "b"],
+          misses: 3,
+          skipping: true,
+        }),
+        issueKeys: ["stall:a", "stall:b"],
+      };
+      await told([offline(), removed(), stalled]);
+      await told([offline(), removed()]);
+      await issue("stall:a", 10, "provider-stalled");
+      await issue("stall:b", null, "provider-stalled");
+      // The others' issues are gone, which only happens to one that cleared.
+      await sweep(60);
+      expect(posts).toHaveLength(1);
+      expect(texts()[0]!.split("\n\n").sort()).toEqual([
+        "[Acme] Resolved after 60 minutes: build-01 was removed on GitHub",
+        "[Acme] Resolved after 60 minutes: build-mac is offline",
+      ]);
+      await issue("stall:b", 90, "provider-stalled");
+      await sweep(120);
+      expect(texts()[1]).toContain("Resolved after 90 minutes: Depot");
+    });
+
+    test("wait 3 days for a machine that fails now and then", async () => {
+      await added(telegram, ["runner-offline"]);
+      await told([offline()]);
+      await issue(key("runner-offline"), 0, "machine");
+      await sweep(2 * 24 * 60);
+      expect(posts).toEqual([]);
+      await sweep(3 * 24 * 60);
+      expect(posts).toHaveLength(1);
+    });
+
+    test("are tried again when the chat doesn't take them, and skip one that's paused or didn't ask", async () => {
+      const { id } = await added(telegram, ["runner-offline"]);
+      await told([offline()]);
+      answer = () => new Response("{}", { status: 500 });
+      await sweep(60);
+      answer = () => new Response("{}");
+      await sweep(75);
+      expect(posts).toHaveLength(2);
+
+      await told([offline()]);
+      await testing.call(env, `/chat-channels/${id}`, cookie, { alerts: ["long-wait"] }, "PUT");
+      await sweep(90);
+      expect(posts).toEqual([]);
+      expect(await db.select().from(schema.chatOpenAlert)).toEqual([]);
+    });
+
+    test("don't follow an alert the chat never got", async () => {
+      await added(telegram, ["runner-offline"]);
+      answer = () => new Response("{}", { status: 500 });
+      await told([offline()]);
+      answer = () => new Response("{}");
+      await sweep(60);
+      expect(posts).toEqual([]);
+    });
+
+    test("wait for the table's migration", async () => {
+      await added(telegram, ["runner-offline"]);
+      await db.run(sql`drop table chat_open_alert`);
+      await sendWorkspaceAlerts(env, db, [offline()]);
+      expect(posts).toHaveLength(1);
+      await sweep(60);
+      expect(posts).toHaveLength(1);
+    });
+  });
+
   test("still go out by email before the table's migration", async () => {
+    await env.DB.prepare("drop table chat_open_alert").run();
     await env.DB.prepare("drop table chat_channel").run();
     await sendWorkspaceAlerts(env, db, [offline()]);
     expect(email).toHaveBeenCalledTimes(1);

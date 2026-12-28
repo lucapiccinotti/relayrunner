@@ -255,6 +255,8 @@ export async function integrationAlerts(
   const problems = await findIntegrationProblems(db, workspaceIds);
   return problems.flatMap(({ key, workspaceId, summary: _summary, ...problem }) => {
     const alert = due.get(key);
-    return alert ? [{ workspaceId, problem, reminder: alert.reminder, since: alert.since }] : [];
+    return alert
+      ? [{ workspaceId, issueKeys: [key], problem, reminder: alert.reminder, since: alert.since }]
+      : [];
   });
 }

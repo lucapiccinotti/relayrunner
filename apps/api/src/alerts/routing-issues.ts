@@ -82,7 +82,7 @@ export async function unroutableAlerts(
     return rows.filter((row) => countsAsUnroutable(row.data));
   };
   return Promise.all(
-    due.map(async ({ workspaceId, reminder, since, error, surgeSince }) => {
+    due.map(async ({ key, workspaceId, reminder, since, error, surgeSince }) => {
       const rows = await read(
         workspaceId,
         surgeSince ? gt(event.occurredAt, surgeSince) : gte(event.occurredAt, hourAgo),
@@ -96,6 +96,7 @@ export async function unroutableAlerts(
       const message = reasons[0]?.jobs[0]?.row.data.reason;
       return {
         workspaceId,
+        issueKeys: [key],
         // News, not a reminder.
         reminder: surgeSince ? false : reminder,
         since,

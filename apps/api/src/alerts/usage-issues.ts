@@ -44,6 +44,7 @@ export function usageLimitAlerts(alerts: HealthAlert[]): WorkspaceAlert[] {
     return [
       {
         workspaceId: alert.key.slice(PREFIX.length),
+        issueKeys: [alert.key],
         reminder: alert.reminder,
         since: alert.since,
         problem: { kind: "usage-limited" as const, window, limit },

@@ -94,7 +94,7 @@ const isWorkspaceKind = (kind: HealthIssueKind) =>
  * for a kind recorded when it starts failing, not on every failure, since `failures` then counts
  * how often it came back.
  */
-const fixedAfter = (kind: HealthIssueKind) =>
+export const fixedAfter = (kind: HealthIssueKind) =>
   (HEALTH_ISSUE_KINDS[kind] as { fixedAfterMs?: number }).fixedAfterMs;
 
 /**
@@ -269,6 +269,8 @@ export type HealthAlert = {
 /** A problem due to be told to a workspace's owners and admins (src/alerts/workspace-alerts.ts). */
 export type WorkspaceAlert = {
   workspaceId: string;
+  /** The health issues it's about. */
+  issueKeys: string[];
   problem: WorkspaceProblem;
   reminder: Reminder;
   /** When its issue opened, the earliest when it covers several. */

@@ -32,6 +32,7 @@ import { cronWork, runCronTasks, sendHealthAlerts } from "./operator/health-issu
 import { checkIntegrations } from "./operator/integration-issues.ts";
 import { checkProviderSyncs } from "./operator/provider-sync-issues.ts";
 import { sweepLongWaits } from "./alerts/long-waits.ts";
+import { postResolved } from "./alerts/resolved.ts";
 import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
 import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
@@ -99,7 +100,8 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
     sendHealthAlerts: () =>
       Promise.allSettled(Object.values(checks))
         .then(() => sendHealthAlerts(env, at))
-        .then((alerts) => alertWorkspaces(env, db, alerts, at)),
+        .then((alerts) => alertWorkspaces(env, db, alerts, at))
+        .then(() => postResolved(env, db, at)),
   };
 }
 

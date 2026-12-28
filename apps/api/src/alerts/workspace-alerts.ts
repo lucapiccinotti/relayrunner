@@ -7,7 +7,8 @@
  * Everything due for a workspace in one sweep goes out together: one email per person per kind
  * of email (PROBLEM_TYPES), each of which they can turn off for the workspace in Settings › Notifications
  * or from the email's unsubscribe link. The workspace's chats get the same alerts
- * (chat-channels.ts), whatever its people chose for their email.
+ * (chat-channels.ts), whatever its people chose for their email, and hear when one is over
+ * (resolved.ts).
  */
 import { describeProblem, type WorkspaceProblem } from "@relayrunner/email";
 import { inArray } from "drizzle-orm";
@@ -94,7 +95,7 @@ export async function sendWorkspaceAlerts(env: Env, db: Db, due: WorkspaceAlert[
     ).map((workspace) => [workspace.id, workspace]),
   );
   const chats = new Map<string, { name: string; items: ChatItem[] }>();
-  for (const { workspaceId, problem, reminder } of due) {
+  for (const { workspaceId, issueKeys, problem, reminder, since } of due) {
     const workspace = workspaces.get(workspaceId);
     if (!workspace) continue;
     const copy = describeProblem(problem, {
@@ -105,6 +106,7 @@ export async function sendWorkspaceAlerts(env: Env, db: Db, due: WorkspaceAlert[
     chat.items.push({
       ...copy,
       alert: PROBLEM_TYPES[problem.kind],
+      open: { issueKeys, title: copy.title, since },
       title: `${reminder === "last" ? "Last reminder: " : reminder ? "Reminder: " : ""}${copy.title}`,
     });
     chats.set(workspaceId, chat);

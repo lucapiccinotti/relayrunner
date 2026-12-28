@@ -167,13 +167,14 @@ async function workspaceAlerts(
   ]);
   if (!workspace) return [];
   const names = new Map(machines.map((machine) => [machine.id, machine.name]));
-  return due.flatMap(({ machineId, reminder, since, failures: times }) => {
+  return due.flatMap(({ key, machineId, reminder, since, failures: times }) => {
     const health = unhealthy[machineId];
     const machine = names.get(machineId);
     if (!health || !machine) return [];
     return [
       {
         workspaceId,
+        issueKeys: [key],
         reminder,
         since,
         problem: {
