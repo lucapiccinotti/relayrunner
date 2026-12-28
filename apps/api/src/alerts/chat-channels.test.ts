@@ -1,3 +1,4 @@
+import { eq, sql } from "drizzle-orm";
 import type { ChatAlert } from "@relayrunner/email/catalog";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -7,6 +8,7 @@ import { findIntegrationProblems } from "../operator/integration-issues.ts";
 import * as testing from "../testing.ts";
 import type { ChatChannelView } from "./chat-channels.ts";
 import { postToChat } from "./chat-send.ts";
+import { postFailedJobs } from "./failed-jobs.ts";
 import { sendWorkspaceAlerts } from "./workspace-alerts.ts";
 
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
@@ -497,10 +499,213 @@ describe("alerts", () => {
   });
 
   test("still go out by email before the table's migration", async () => {
+    await env.DB.prepare("drop table chat_failed_job").run();
     await env.DB.prepare("drop table chat_channel").run();
     await sendWorkspaceAlerts(env, db, [offline()]);
     expect(email).toHaveBeenCalledTimes(1);
     expect(await list()).toEqual([]);
+  });
+});
+
+describe("failed jobs", () => {
+  const MIN = 60_000;
+  let start: number;
+  let ids = 5_000_000;
+  beforeEach(() => {
+    start = Date.now();
+  });
+  type Options = { conclusion?: string; branch?: string; event?: string };
+  const base = () => ({
+    installationId: workspace.installationId,
+    repositoryId: 1,
+    repositoryFullName: "acme/api",
+    workflowName: "CI",
+    runAttempt: 1,
+  });
+  const storeRun = (id: number, options: Options = {}) =>
+    db.insert(schema.workflowRun).values({
+      ...base(),
+      id,
+      event: options.event ?? "push",
+      status: "completed",
+      headSha: "abc",
+      githubUpdatedAt: new Date(start),
+      headBranch: options.branch ?? "main",
+      defaultBranch: "main",
+    });
+  const storeJob = (id: number, minute: number, options: Options = {}) =>
+    db.insert(schema.jobTiming).values({
+      ...base(),
+      id,
+      runId: id,
+      name: `job-${id}`,
+      labels: ["ubuntu-latest"],
+      runnerName: "r",
+      conclusion: options.conclusion ?? "failure",
+      startedAt: new Date(start),
+      completedAt: new Date(start + minute * MIN),
+    });
+  async function job(minute: number, options: Options = {}) {
+    const id = (ids += 1);
+    await storeRun(id, options);
+    await storeJob(id, minute, options);
+    return id;
+  }
+  const sweep = (minute: number) => postFailedJobs(env, db, new Date(start + minute * MIN));
+  const claims = () => db.select().from(schema.chatFailedJob);
+
+  test("are posted once, from the default branch only", async () => {
+    await added(telegram, ["failed-jobs"]);
+    const failed = await job(5);
+    const timedOut = await job(6, { conclusion: "timed_out" });
+    await job(5, { conclusion: "success" });
+    await job(5, { conclusion: "cancelled" });
+    await job(5, { branch: "feat/cart" });
+    await sweep(15);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.text).toBe(
+      [
+        "[Acme] 2 jobs failed on the default branch",
+        `acme/api (main): CI / job-${failed}\nhttps://github.com/acme/api/actions/runs/${failed}/job/${failed}`,
+        `acme/api (main): CI / job-${timedOut}\nhttps://github.com/acme/api/actions/runs/${timedOut}/job/${timedOut}`,
+      ].join("\n\n"),
+    );
+    await sweep(30);
+    expect(posts).toHaveLength(1);
+  });
+
+  test.each([
+    "pull_request",
+    "pull_request_target",
+    "pull_request_review",
+    "pull_request_review_comment",
+  ])("leave out a fork's main, on %s", async (event) => {
+    await added(telegram, ["failed-jobs"]);
+    await job(5, { event });
+    await sweep(15);
+    expect(posts).toEqual([]);
+  });
+
+  test("still go out when the job or its run is stored late", async () => {
+    await added(telegram, ["failed-jobs"]);
+    await job(5);
+    await sweep(15);
+    // Finished before the job already posted, and stored hours after it.
+    const late = await job(4);
+    const runless = (ids += 1);
+    await storeJob(runless, 5);
+    await sweep(200);
+    expect(posts).toHaveLength(2);
+    expect(posts[1]!.body.text).toContain("1 job failed");
+    expect(posts[1]!.body.text).toContain(`job-${late}\n`);
+    await storeRun(runless);
+    await sweep(215);
+    expect(posts).toHaveLength(3);
+    expect(posts[2]!.body.text).toContain(`job-${runless}\n`);
+  });
+
+  test("aren't posted again when noting the post fails, or by two sweeps at once", async () => {
+    const { id } = await added(telegram, ["failed-jobs"]);
+    await job(5);
+    // The database goes away as the chat takes the message.
+    const { update } = db;
+    answer = () => {
+      db.update = () => {
+        throw new Error("the database is away");
+      };
+      return new Response("{}");
+    };
+    await sweep(15);
+    db.update = update;
+    answer = () => new Response("{}");
+    await sweep(30);
+    expect(posts).toHaveLength(1);
+
+    await job(31);
+    await Promise.all([sweep(45), sweep(45), sweep(45)]);
+    expect(posts).toHaveLength(2);
+    expect((await claims()).map(({ channelId }) => channelId)).toEqual([id, id]);
+  });
+
+  test("are tried again after a message that didn't arrive, with the ones since", async () => {
+    await added(telegram, ["failed-jobs"]);
+    await job(5);
+    answer = () => new Response("{}", { status: 500 });
+    await sweep(15);
+    expect(await claims()).toEqual([]);
+    answer = () => new Response("{}");
+    await job(20);
+    await sweep(30);
+    expect(posts).toHaveLength(2);
+    expect(posts[1]!.body.text).toContain("2 jobs failed");
+    await sweep(45);
+    expect(posts).toHaveLength(2);
+  });
+
+  test("go to each chat that asks, but not to a paused one", async () => {
+    await added(telegram, ["failed-jobs"]);
+    await added({ kind: "slack", url: SLACK }, ["failed-jobs"]);
+    const paused = await added(telegram, ["failed-jobs"]);
+    await db
+      .update(schema.chatChannel)
+      .set({ pausedAt: new Date() })
+      .where(eq(schema.chatChannel.id, paused.id));
+    await job(5);
+    await sweep(15);
+    expect(posts.map(({ url }) => new URL(url).host).sort()).toEqual([
+      "api.telegram.org",
+      "hooks.slack.com",
+    ]);
+  });
+
+  test("list five and count the rest", async () => {
+    await added(telegram, ["failed-jobs"]);
+    for (let n = 0; n < 7; n++) await job(5);
+    await sweep(15);
+    expect(posts[0]!.body.text).toContain("7 jobs failed");
+    expect(posts[0]!.body.text).toMatch(/and 2 more$/);
+  });
+
+  test("start when a chat is added or asks for them", async () => {
+    await job(-5);
+    const { id } = await added(telegram, ["long-wait"]);
+    await job(1);
+    await sweep(15);
+    expect(posts).toEqual([]);
+    await testing.call(env, `/chat-channels/${id}`, cookie, { alerts: ["failed-jobs"] }, "PUT");
+    await sweep(16);
+    expect(posts).toEqual([]);
+    const next = await job(17);
+    await sweep(30);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.text).toContain(`job-${next}\n`);
+  });
+
+  test("drop their claims once the jobs are too old to be found", async () => {
+    await added(telegram, ["failed-jobs"]);
+    await job(5);
+    await sweep(15);
+    await sweep(6 * 60);
+    expect(await claims()).toHaveLength(1);
+    await sweep(13 * 60);
+    expect(await claims()).toEqual([]);
+    expect(posts).toHaveLength(1);
+  });
+
+  test("wait for the table's migration", async () => {
+    const { id } = await added(telegram, ["long-wait"]);
+    await db.run(sql`drop table chat_failed_job`);
+    const response = await testing.call(
+      env,
+      `/chat-channels/${id}`,
+      cookie,
+      { alerts: ["failed-jobs"] },
+      "PUT",
+    );
+    expect(response.status).toBe(200);
+    await job(5);
+    await sweep(15);
+    expect(posts).toEqual([]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { CHAT_ALERT_IDS, type ChatAlert } from "@relayrunner/email/catalog";
+import { type ChatAlert, DEFAULT_CHAT_ALERTS } from "@relayrunner/email/catalog";
 import { ExternalLinkIcon, LoaderCircleIcon } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { AlertChoices } from "@/components/alert-choices";
@@ -45,7 +45,7 @@ export function TelegramSetup({
   const [picked, setPicked] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
   const [typed, setTyped] = useState("");
-  const [alerts, setAlerts] = useState<ChatAlert[]>(CHAT_ALERT_IDS);
+  const [alerts, setAlerts] = useState<ChatAlert[]>(DEFAULT_CHAT_ALERTS);
   const { pending, notice, run } = useAction();
 
   const chats = bot?.chats ?? [];

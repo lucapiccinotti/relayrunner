@@ -128,7 +128,7 @@ export const chatInWords = (kind: ChatKind) =>
 
 /**
  * What a workspace can post to a chat, in the order the dashboard lists it: the alerts and the weekly
- * digest its owners and admins get by email.
+ * digest its owners and admins get by email, and failed jobs, which only go to chats.
  */
 export const CHAT_ALERTS = {
   "long-wait": NOTIFICATION_TYPES["long-wait"],
@@ -143,6 +143,14 @@ export const CHAT_ALERTS = {
     label: NOTIFICATION_TYPES["weekly-digest"].label,
     description: "On Mondays, last week's CI minutes, spend and what changed.",
   },
-} as const satisfies Partial<Record<NotificationType, { label: string; description: string }>>;
+  "failed-jobs": {
+    label: "Failed jobs",
+    description: "Jobs that fail on a repo's default branch, posted together every 15 minutes.",
+  },
+} as const satisfies Partial<
+  Record<NotificationType | "failed-jobs", { label: string; description: string }>
+>;
 export type ChatAlert = keyof typeof CHAT_ALERTS;
 export const CHAT_ALERT_IDS = Object.keys(CHAT_ALERTS) as [ChatAlert, ...ChatAlert[]];
+// Failed jobs can be many, so a chat only gets them once someone asks.
+export const DEFAULT_CHAT_ALERTS = CHAT_ALERT_IDS.filter((id) => id !== "failed-jobs");

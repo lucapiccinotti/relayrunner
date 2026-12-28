@@ -31,6 +31,7 @@ import {
   readTarget,
   targetHint,
 } from "./chat-send.ts";
+import { claimFailedJobs } from "./failed-job-claims.ts";
 
 /** The additional data a target is sealed with, so it can't be opened from another column. */
 export const CHAT_PURPOSE = "chat-channel";
@@ -131,6 +132,9 @@ async function find(db: Db, workspaceId: string, id: string) {
 export async function setChatAlerts(db: Db, workspaceId: string, id: string, alerts: ChatAlert[]) {
   const before = await find(db, workspaceId, id);
   const next = inOrder(alerts);
+  // Turned on, failed jobs start from now: the earlier ones count as told.
+  if (next.includes("failed-jobs") && !before.alerts.includes("failed-jobs"))
+    await claimFailedJobs(db, before, Date.now());
   const [row] = await db
     .update(table)
     .set({ alerts: next })
@@ -194,7 +198,14 @@ export async function sendToChannel(
       await openToken(env, row.workspaceId, CHAT_PURPOSE, row.target),
     ) as ChatTarget;
     const sent = await postToChat(target, text, event);
-    await recordPost(db, row.id, sent, event.type === "test");
+    // The message is out by now, so a note that can't be saved doesn't count as a failed send.
+    await recordPost(db, row.id, sent, event.type === "test").catch((error) =>
+      log.error("chat.failed", "couldn't note how a post to a chat went", {
+        workspaceId: row.workspaceId,
+        channelId: row.id,
+        error,
+      }),
+    );
     if (!sent.ok)
       log.warn("chat.not_sent", "a chat didn't take an alert", {
         workspaceId: row.workspaceId,

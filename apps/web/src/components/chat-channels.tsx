@@ -5,6 +5,7 @@ import {
   CHAT_NAMES,
   type ChatAlert,
   chatInWords,
+  DEFAULT_CHAT_ALERTS,
   type ChatKind,
 } from "@relayrunner/email/catalog";
 import {
@@ -362,7 +363,7 @@ function WebhookSetup({
 }) {
   const [url, setUrl] = useState("");
   const [secret] = useState(newSecret);
-  const [alerts, setAlerts] = useState<ChatAlert[]>(CHAT_ALERT_IDS);
+  const [alerts, setAlerts] = useState<ChatAlert[]>(DEFAULT_CHAT_ALERTS);
   const { pending, notice, run } = useAction();
   function submit(event: FormEvent) {
     event.preventDefault();

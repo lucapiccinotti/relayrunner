@@ -53,6 +53,8 @@ A chat gets an alert when its email goes out, with the same reminders, whatever 
 
 A chat can also get the **weekly CI digest**: on Mondays, last week's CI minutes, runs, spend and what changed, as the email says them. Tick **Weekly CI digest** when you add the chat, or later in its alerts menu.
 
+**Failed jobs** only go to chats, and they're off until you turn them on. Every 15 minutes, a chat that asks for them gets one message with the jobs that failed on a repo's default branch, with links to the first 5. Runs for pull requests aren't included.
+
 ### Use your own webhook
 
 A webhook sends the alerts to your own server, or to a tool such as n8n or Zapier, as a POST with JSON:
@@ -76,7 +78,7 @@ A webhook sends the alerts to your own server, or to a tool such as n8n or Zapie
 }
 ```
 
-`text` is what a chat would show. The first message and **Send a test** have the type `test` and no `alerts`. The weekly digest has the type `digest` and no `alerts` either. More types can come later, so ignore the ones you don't know. Answer with a 2xx status within 5 seconds. Redirects aren't followed. A message that fails isn't sent again, so treat the webhook as a notice, not a record.
+`text` is what a chat would show. The first message and **Send a test** have the type `test` and no `alerts`. The weekly digest has the type `digest` and a message about failed jobs `failed-jobs`, both without `alerts`. More types can come later, so ignore the ones you don't know. Answer with a 2xx status within 5 seconds. Redirects aren't followed. A message that fails isn't sent again, so treat the webhook as a notice, not a record.
 
 Each message is signed the [Standard Webhooks](https://www.standardwebhooks.com/) way, in its `webhook-id`, `webhook-timestamp` and `webhook-signature` headers. Check the signature with one of their libraries and your signing secret, so nobody else can send you alerts.
 
