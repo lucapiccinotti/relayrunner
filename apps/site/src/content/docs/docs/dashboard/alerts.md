@@ -46,7 +46,9 @@ Your workspace can also post its alerts to Telegram, Slack or Discord. An owner 
 
 Adding a chat posts a first message there, and saves the chat once that message arrives. The token or webhook is stored encrypted and never shown again. A workspace can post to up to 5 chats.
 
-A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why. After three days or more without one getting through, the chat pauses and owners and admins get an email. Fix the bot or webhook, then press **Send a test** to start it again. If the token or webhook URL changed, remove the chat and add it again.
+Each chat shows how many alerts it gets, and whether it's failing or paused. Open that menu to see or change which ones. **Pause** stops its alerts until you press **Resume**. Emails still go out.
+
+A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why. After three days or more without one getting through, the chat pauses and owners and admins get an email. Fix the bot or webhook, then press **Resume**, which posts a test message and starts the chat again once it arrives. If the token or webhook URL changed, remove the chat and add it again.
 
 ## Ask an agent or the CLI
 
