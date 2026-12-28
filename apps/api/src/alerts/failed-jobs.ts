@@ -50,7 +50,6 @@ async function postTo(env: Env, db: Db, row: ChatChannel, now: number) {
     alerts: jobs.map((job) => ({
       kind: "failed-jobs",
       title: titleOf(job),
-      body: "",
       url: urlOf(job),
     })),
   });

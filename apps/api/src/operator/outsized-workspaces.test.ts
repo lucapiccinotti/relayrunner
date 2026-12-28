@@ -64,6 +64,7 @@ describe("usage-limit alerts", () => {
     expect(usageLimitAlerts([alert])).toEqual([
       {
         workspaceId: "w1",
+        issueKeys: [outcome.key],
         reminder: false,
         since: alert.since,
         problem: { kind: "usage-limited", window: "day", limit: 10_000 },
@@ -79,6 +80,7 @@ describe("usage-limit alerts", () => {
     const flagged = { ...env, FLAGS_ALL_ON: "on" } as Env;
     const alert = (window: "day" | "minute", limit: number) => ({
       workspaceId: workspace.id,
+      issueKeys: [`usage-limit:${workspace.id}`],
       reminder: false,
       since: new Date(),
       problem: { kind: "usage-limited" as const, window, limit },

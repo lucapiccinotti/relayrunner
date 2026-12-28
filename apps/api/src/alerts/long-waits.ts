@@ -183,7 +183,8 @@ export async function longWaitAlerts(
         return rows;
       });
       if (!isLong(jobs, now.getTime())) return [];
-      return [{ workspaceId, reminder, since, problem: await waitingProblem(env, db, jobs, now) }];
+      const problem = await waitingProblem(env, db, jobs, now);
+      return [{ workspaceId, issueKeys: [key], reminder, since, problem }];
     }),
   );
   return found.flat();

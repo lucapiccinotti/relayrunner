@@ -19,9 +19,9 @@ export type ChatTarget =
 
 /** What a webhook gets besides the text a chat shows. */
 export type ChatEvent = {
-  type: "test" | "alerts";
+  type: "test" | "alerts" | "resolved";
   workspace: string;
-  alerts?: { kind: ChatAlert; title: string; body: string; url: string }[];
+  alerts?: { kind: ChatAlert; title: string; body?: string; url?: string }[];
 };
 
 export type ChatResult = { ok: true } | { ok: false; error: string };

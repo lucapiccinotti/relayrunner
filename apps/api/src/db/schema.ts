@@ -2535,6 +2535,26 @@ export const chatFailedJob = sqliteTable(
   (table) => [primaryKey({ columns: [table.channelId, table.jobId] })],
 );
 
+// The alerts each chat was sent whose problem is still open, so the chat hears when it's over
+// (src/alerts/resolved.ts).
+export const chatOpenAlert = sqliteTable(
+  "chat_open_alert",
+  {
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => chatChannel.id, { onDelete: "cascade" }),
+    // The health issues it was about, in order: more than one when a provider stopped several of
+    // its runner types.
+    issueKeys: text("issue_keys", { mode: "json" }).$type<string[]>().notNull(),
+    alert: text("alert").$type<ChatAlert>().notNull(),
+    // What the chat was told.
+    title: text("title").notNull(),
+    // When the problem began.
+    since: integer("since", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.issueKeys] })],
+);
+
 // A third-party runner provider account a workspace connected for real usage and billing
 // (src/providers/connections/billing): the read-only API token its owner or an admin pasted, encrypted with
 // PROVIDER_TOKEN_KEY (src/providers/connections/provider-tokens.ts). The token is never sent back; the dashboard sees
