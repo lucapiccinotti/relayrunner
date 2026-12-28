@@ -2511,11 +2511,10 @@ export const chatChannel = sqliteTable(
     alerts: text("alerts", { mode: "json" }).$type<ChatAlert[]>().notNull(),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     lastSentAt: integer("last_sent_at", { mode: "timestamp_ms" }),
-    // Why the last message didn't arrive, and since when none has.
+    // Why the last message didn't arrive, since when none has, and when it paused over that.
     error: text("error"),
     failingSince: integer("failing_since", { mode: "timestamp_ms" }),
-    // Jobs that failed before this were posted already (src/alerts/failed-jobs.ts).
-    failedJobsTo: integer("failed_jobs_to", { mode: "timestamp_ms" }),
+    pausedAt: integer("paused_at", { mode: "timestamp_ms" }),
     ...timestamps,
   },
   (table) => [index("chat_channel_workspace_idx").on(table.workspaceId)],

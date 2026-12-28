@@ -23,8 +23,6 @@ import {
 } from "@/lib/chat-channels";
 import { cn } from "@/lib/utils";
 
-const DEFAULT_ALERTS = CHAT_ALERT_IDS.filter((id) => CHAT_ALERTS[id].on);
-
 type Notice = { ok: boolean; text: string } | null;
 
 /** The chats the workspace posts its alerts to, and for owners and admins, the way to change them. */
@@ -145,7 +143,11 @@ function ChannelRow({
       {channel.error && (
         <p className="flex items-start gap-2 text-destructive">
           <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-          The last message didn't arrive. {channel.error}
+          <span>
+            {channel.pausedAt
+              ? `Paused ${timeAgo(channel.pausedAt)}, after days without a message getting through. ${channel.error} Send a test to start again.`
+              : `The last message didn't arrive. ${channel.error}`}
+          </span>
         </p>
       )}
       {editing && (
@@ -174,7 +176,13 @@ function ChannelRow({
                   const { sent, channel: next } = await testChatChannel(channel.id);
                   onChange(next);
                   // A failed one shows above, as any failed message does.
-                  return sent.ok ? { ok: true, text: `Sent. Check ${name}.` } : null;
+                  if (!sent.ok) return null;
+                  return {
+                    ok: true,
+                    text: channel.pausedAt
+                      ? `Sent. Alerts go to ${name} again.`
+                      : `Sent. Check ${name}.`,
+                  };
                 })
               }
             >
@@ -214,7 +222,7 @@ function AddChannel({
   const [token, setToken] = useState("");
   const [chat, setChat] = useState("");
   const [url, setUrl] = useState("");
-  const [alerts, setAlerts] = useState<ChatAlert[]>(DEFAULT_ALERTS);
+  const [alerts, setAlerts] = useState<ChatAlert[]>(CHAT_ALERT_IDS);
   const { pending, notice, run } = useAction();
   const name = CHAT_NAMES[kind];
 

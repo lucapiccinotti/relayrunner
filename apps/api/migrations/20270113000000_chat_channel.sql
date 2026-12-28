@@ -11,7 +11,7 @@ CREATE TABLE `chat_channel` (
 	`last_sent_at` integer,
 	`error` text,
 	`failing_since` integer,
-	`failed_jobs_to` integer,
+	`paused_at` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `workspace`(`id`) ON UPDATE no action ON DELETE cascade,

@@ -11,6 +11,8 @@ export type ChatChannel = {
   lastSentAt: string | null;
   /** Why the last message didn't arrive. */
   error: string | null;
+  /** When it stopped posting, after failing for days. A test that arrives starts it again. */
+  pausedAt: string | null;
 };
 
 export type ChatTarget =

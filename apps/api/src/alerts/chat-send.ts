@@ -42,12 +42,17 @@ export function readTarget(input: ChatTarget): { target: ChatTarget } | { proble
     return {
       problem: `Paste the webhook URL ${CHAT_NAMES[input.kind]} gave you. It starts with https://${hosts[0]}/.`,
     };
-  return { target: { kind: input.kind, url: `https://${url.host}${url.pathname}` } };
+  // Discord posts to a thread of the channel when the URL names one.
+  const thread = input.kind === "discord" ? url.searchParams.get("thread_id") : null;
+  if (thread !== null && !/^\d{1,20}$/.test(thread))
+    return { problem: "The webhook URL's thread_id has to be the thread's ID, all digits." };
+  const query = thread === null ? "" : `?thread_id=${thread}`;
+  return { target: { kind: input.kind, url: `https://${url.host}${url.pathname}${query}` } };
 }
 
 /** What the dashboard shows of a target: the Telegram chat, or the webhook's last four characters. */
 export const targetHint = (target: ChatTarget) =>
-  target.kind === "telegram" ? target.chat : target.url.slice(-4);
+  target.kind === "telegram" ? target.chat : new URL(target.url).pathname.slice(-4);
 
 const clip = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;

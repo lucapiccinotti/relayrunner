@@ -5,7 +5,8 @@
  * whoever is an owner or admin, and a chat that doesn't take it never holds up the emails.
  *
  * Bot tokens and webhooks are sealed like provider tokens and never come back out. Adding a chat
- * posts to it first, so a wrong one isn't saved.
+ * posts to it first, so a wrong one isn't saved. A chat that takes nothing for days pauses, and its
+ * workspace hears about it (src/operator/integration-issues.ts). A test that arrives starts it again.
  */
 import {
   CHAT_ALERT_IDS,
@@ -14,13 +15,13 @@ import {
   type ChatKind,
 } from "@relayrunner/email/catalog";
 import { AppError } from "@relayrunner/errors";
-import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { valuesOf } from "../db/values.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 import { openToken, sealToken } from "../providers/connections/provider-tokens.ts";
-import { iso } from "../time.ts";
+import { DAY_MS, iso } from "../time.ts";
 import {
   type ChatResult,
   type ChatTarget,
@@ -32,6 +33,8 @@ import {
 /** The additional data a target is sealed with, so it can't be opened from another column. */
 export const CHAT_PURPOSE = "chat-channel";
 const MAX_CHANNELS = 5;
+// A chat that has only failed for this long pauses, like a telemetry export (telemetry/otlp.ts).
+const FAILING_DAYS = 3;
 
 const table = schema.chatChannel;
 export type ChatChannel = typeof table.$inferSelect;
@@ -43,6 +46,8 @@ export type ChatChannelView = {
   alerts: ChatAlert[];
   lastSentAt: string | null;
   error: string | null;
+  /** When it stopped posting, after failing for days. */
+  pausedAt: string | null;
 };
 
 const present = (row: ChatChannel): ChatChannelView => ({
@@ -52,6 +57,7 @@ const present = (row: ChatChannel): ChatChannelView => ({
   alerts: row.alerts,
   lastSentAt: iso(row.lastSentAt),
   error: row.error,
+  pausedAt: iso(row.pausedAt),
 });
 
 /** The rows `where` matches, or none before the table's migration. */
@@ -96,22 +102,20 @@ export async function addChatChannel(
     `${workspace.name}'s RelayRunner alerts will show up here.`,
   );
   if (!sent.ok) throw new AppError("CHAT_CHANNEL_REFUSED", { message: sent.error });
-  const now = new Date();
-  const [row] = await db
-    .insert(table)
-    .values({
-      id: crypto.randomUUID(),
-      workspaceId: workspace.id,
-      kind: target.kind,
-      target: sealed,
-      hint: targetHint(target),
-      alerts: inOrder(input.alerts),
-      createdBy: userId,
-      lastSentAt: now,
-      failedJobsTo: now,
-    })
-    .returning();
-  return present(row!);
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  // Counted again as it's saved, in one statement, so chats added at the same moment can't pass the
+  // limit together.
+  await db.run(sql`
+    insert into ${table}
+      (id, workspace_id, kind, target, hint, alerts, created_by, last_sent_at, created_at, updated_at)
+    select ${id}, ${workspace.id}, ${target.kind}, ${sealed}, ${targetHint(target)},
+      ${JSON.stringify(inOrder(input.alerts))}, ${userId}, ${now}, ${now}, ${now}
+    where (select count(*) from ${table} where ${table.workspaceId} = ${workspace.id})
+      < ${MAX_CHANNELS}`);
+  const [row] = await chatChannels(db, sql`${own(workspace.id, id)}`);
+  if (!row) throw new AppError("CHAT_CHANNEL_LIMIT");
+  return present(row);
 }
 
 async function find(db: Db, workspaceId: string, id: string) {
@@ -124,11 +128,9 @@ async function find(db: Db, workspaceId: string, id: string) {
 export async function setChatAlerts(db: Db, workspaceId: string, id: string, alerts: ChatAlert[]) {
   const before = await find(db, workspaceId, id);
   const next = inOrder(alerts);
-  const starts = next.includes("failed-jobs") && !before.alerts.includes("failed-jobs");
   const [row] = await db
     .update(table)
-    // Turned on, failed jobs start from now, not from when the chat was added.
-    .set({ alerts: next, ...(starts && { failedJobsTo: new Date() }) })
+    .set({ alerts: next })
     .where(own(workspaceId, id))
     .returning();
   if (!row) throw new AppError("CHAT_CHANNEL_NOT_FOUND");
@@ -141,7 +143,7 @@ export async function removeChatChannel(db: Db, workspaceId: string, id: string)
   return row.kind;
 }
 
-/** Posts a test message to a saved chat. */
+/** Posts a test message to a saved chat. One that arrives starts a paused chat again. */
 export async function testChatChannel(
   env: Env,
   db: Db,
@@ -165,15 +167,7 @@ export async function sendToChannel(
       await openToken(env, row.workspaceId, CHAT_PURPOSE, row.target),
     ) as ChatTarget;
     const sent = await postToChat(target, text);
-    const now = new Date();
-    await db
-      .update(table)
-      .set(
-        sent.ok
-          ? { lastSentAt: now, error: null, failingSince: null }
-          : { error: sent.error, failingSince: row.failingSince ?? now },
-      )
-      .where(eq(table.id, row.id));
+    await recordPost(db, row.id, sent);
     if (!sent.ok)
       log.warn("chat.not_sent", "a chat didn't take an alert", {
         workspaceId: row.workspaceId,
@@ -192,6 +186,29 @@ export async function sendToChannel(
   }
 }
 
+/**
+ * Notes how a post went, and pauses a chat nothing has reached for FAILING_DAYS. Alerts can be days
+ * apart, so unlike an export's, a gap between two failures doesn't start the count over: only a
+ * message that arrives does.
+ */
+async function recordPost(db: Db, id: string, sent: ChatResult) {
+  const now = Date.now();
+  const since = sql`coalesce(${table.failingSince}, ${now})`;
+  const stale = sql`${since} <= ${now - FAILING_DAYS * DAY_MS}`;
+  await db
+    .update(table)
+    .set(
+      sent.ok
+        ? { lastSentAt: new Date(now), error: null, failingSince: null, pausedAt: null }
+        : {
+            error: sent.error,
+            failingSince: since,
+            pausedAt: sql`case when ${table.pausedAt} is null and ${stale} then ${now} else ${table.pausedAt} end`,
+          },
+    )
+    .where(eq(table.id, id));
+}
+
 /** An alert in words, as its email says it, for the kind it falls under. */
 export type ChatItem = {
   alert: ChatAlert;
@@ -208,7 +225,10 @@ export async function postAlerts(
   due: Map<string, { name: string; items: ChatItem[] }>,
 ) {
   if (!due.size) return;
-  const rows = await chatChannels(db, inArray(table.workspaceId, valuesOf([...due.keys()])));
+  const rows = await chatChannels(
+    db,
+    sql`${inArray(table.workspaceId, valuesOf([...due.keys()]))} and ${isNull(table.pausedAt)}`,
+  );
   await Promise.all(
     rows.map(async (row) => {
       const { name, items } = due.get(row.workspaceId)!;

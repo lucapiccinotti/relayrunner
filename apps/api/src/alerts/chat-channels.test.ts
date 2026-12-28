@@ -1,13 +1,12 @@
 import type { ChatAlert } from "@relayrunner/email/catalog";
-import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { WorkspaceAlert } from "../operator/health-issues.ts";
+import { findIntegrationProblems } from "../operator/integration-issues.ts";
 import * as testing from "../testing.ts";
 import type { ChatChannelView } from "./chat-channels.ts";
 import { postToChat } from "./chat-send.ts";
-import { postFailedJobs } from "./failed-jobs.ts";
 import { sendWorkspaceAlerts } from "./workspace-alerts.ts";
 
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
@@ -58,7 +57,7 @@ const list = async (as = cookie) =>
 
 describe("adding a chat", () => {
   test("posts to it first, and never gives the secret back", async () => {
-    const response = await add(telegram, ["failed-jobs", "long-wait"]);
+    const response = await add(telegram, ["runner-offline", "long-wait"]);
     expect(response.status).toBe(200);
     expect(posts).toMatchObject([
       {
@@ -70,7 +69,7 @@ describe("adding a chat", () => {
     expect(channel).toMatchObject({
       kind: "telegram",
       hint: "-1001234567890",
-      alerts: ["long-wait", "failed-jobs"],
+      alerts: ["long-wait", "runner-offline"],
       error: null,
     });
     expect(JSON.stringify([await response.json(), channel])).not.toContain(TOKEN);
@@ -109,9 +108,30 @@ describe("adding a chat", () => {
     expect(posts).toEqual([]);
   });
 
-  test("stops at five", async () => {
-    for (let n = 0; n < 5; n++) await add(telegram, ["long-wait"]);
+  test("stops at five, also for chats added at the same moment", async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 12 }, () => add(telegram, ["long-wait"])),
+    );
+    const statuses = responses.map((response) => response.status);
+    expect(statuses.filter((status) => status === 200)).toHaveLength(5);
+    expect(statuses.filter((status) => status === 409)).toHaveLength(7);
+    expect(await list()).toHaveLength(5);
+    // Full before anything is posted.
+    posts.length = 0;
     expect((await add(telegram, ["long-wait"])).status).toBe(409);
+    expect(posts).toEqual([]);
+  });
+
+  test("keeps the Discord thread a webhook names", async () => {
+    const url = "https://discord.com/api/webhooks/1/abcdwxyz";
+    const response = await add({ kind: "discord", url: `${url}?wait=true&thread_id=42` }, [
+      "long-wait",
+    ]);
+    expect(await response.json()).toMatchObject({ hint: "wxyz" });
+    expect(posts[0]!.url).toBe(`${url}?thread_id=42`);
+    const refused = await add({ kind: "discord", url: `${url}?thread_id=x` }, ["long-wait"]);
+    expect(refused.status).toBe(400);
+    expect(posts).toHaveLength(1);
   });
 });
 
@@ -125,7 +145,7 @@ test("members can look, and only the workspace's owners and admins can change it
   await testing.createWorkspace(env, other.cookie, "Other", "other");
   expect(await list(other.cookie)).toEqual([]);
   for (const [path, body, method] of [
-    [`/chat-channels/${id}`, { alerts: ["failed-jobs"] }, "PUT"],
+    [`/chat-channels/${id}`, { alerts: ["runner-offline"] }, "PUT"],
     [`/chat-channels/${id}/test`, {}, "POST"],
     [`/chat-channels/${id}`, undefined, "DELETE"],
   ] as const)
@@ -182,111 +202,59 @@ describe("alerts", () => {
     expect((await list())[0]!.error).toBeNull();
   });
 
+  test("pause a chat nothing has reached for days, tell its workspace, and start again with a test", async () => {
+    const { id } = await added(telegram, ["runner-offline"]);
+    const [day0, day2, day3, day4] = [0, 2, 3, 4].map((days) => days * 86_400_000 + Date.now());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const failAt = async (at: number) => {
+        vi.setSystemTime(at);
+        await sendWorkspaceAlerts(env, db, [offline()]);
+        return (await list())[0]!.pausedAt;
+      };
+      answer = () => new Response("{}", { status: 401 });
+      expect(await failAt(day0!)).toBeNull();
+      expect(await failAt(day2!)).toBeNull();
+      expect(await findIntegrationProblems(db)).toEqual([]);
+      expect(await failAt(day3!)).toBe(new Date(day3!).toISOString());
+      // Nothing more goes there, and the workspace has a problem to hear about.
+      const before = posts.length;
+      expect(await failAt(day4!)).toBe(new Date(day3!).toISOString());
+      expect(posts).toHaveLength(before);
+      expect(await findIntegrationProblems(db, [workspace.id])).toMatchObject([
+        {
+          key: `integration:chat-paused:${workspace.id}:${id}`,
+          kind: "chat-paused",
+          chat: "Telegram",
+        },
+      ]);
+
+      const test = () => testing.call(env, `/chat-channels/${id}/test`, cookie, {});
+      expect(await (await test()).json()).toMatchObject({
+        sent: { ok: false },
+        channel: { pausedAt: new Date(day3!).toISOString() },
+      });
+      answer = () => new Response("{}");
+      expect(await (await test()).json()).toMatchObject({
+        sent: { ok: true },
+        channel: { pausedAt: null, error: null },
+      });
+      expect(await findIntegrationProblems(db)).toEqual([]);
+      await sendWorkspaceAlerts(env, db, [offline()]);
+      expect(posts.at(-1)!.body.text).toContain("build-mac is offline");
+      // One failure after that starts counting from now.
+      answer = () => new Response("{}", { status: 401 });
+      expect(await failAt(day4! + 1)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("still go out by email before the table's migration", async () => {
     await env.DB.prepare("drop table chat_channel").run();
     await sendWorkspaceAlerts(env, db, [offline()]);
     expect(email).toHaveBeenCalledTimes(1);
     expect(await list()).toEqual([]);
-  });
-});
-
-describe("failed jobs", () => {
-  const MIN = 60_000;
-  const start = Date.now();
-  let ids = 5_000_000;
-  async function job(
-    minute: number,
-    options: { conclusion?: string; branch?: string; event?: string } = {},
-  ) {
-    const id = (ids += 1);
-    const run = {
-      installationId: workspace.installationId,
-      repositoryId: 1,
-      repositoryFullName: "acme/api",
-      workflowName: "CI",
-      runAttempt: 1,
-      createdAt: new Date(start),
-      updatedAt: new Date(start),
-    };
-    await db.insert(schema.workflowRun).values({
-      ...run,
-      id,
-      event: options.event ?? "push",
-      status: "completed",
-      headSha: "abc",
-      githubUpdatedAt: new Date(start),
-      headBranch: options.branch ?? "main",
-      defaultBranch: "main",
-    });
-    await db.insert(schema.jobTiming).values({
-      ...run,
-      id,
-      runId: id,
-      name: `job-${id}`,
-      labels: ["ubuntu-latest"],
-      runnerName: "r",
-      conclusion: options.conclusion ?? "failure",
-      startedAt: new Date(start),
-      completedAt: new Date(start + minute * MIN),
-    });
-    return id;
-  }
-  const sweep = (minute: number) => postFailedJobs(env, db, new Date(start + minute * MIN));
-
-  test("are posted once, from the default branch only", async () => {
-    await added(telegram, ["failed-jobs"]);
-    const failed = await job(5);
-    const timedOut = await job(6, { conclusion: "timed_out" });
-    await job(5, { conclusion: "success" });
-    await job(5, { conclusion: "cancelled" });
-    await job(5, { branch: "feat/cart" });
-    // A fork's main, in a pull request.
-    await job(5, { event: "pull_request" });
-    await sweep(15);
-    expect(posts).toHaveLength(1);
-    expect(posts[0]!.body.text).toBe(
-      [
-        "[Acme] 2 jobs failed on the default branch",
-        `acme/api (main): CI / job-${failed}\nhttps://github.com/acme/api/actions/runs/${failed}/job/${failed}`,
-        `acme/api (main): CI / job-${timedOut}\nhttps://github.com/acme/api/actions/runs/${timedOut}/job/${timedOut}`,
-      ].join("\n\n"),
-    );
-    await sweep(30);
-    expect(posts).toHaveLength(1);
-  });
-
-  test("are tried again after a message that didn't arrive", async () => {
-    await added(telegram, ["failed-jobs"]);
-    await job(5);
-    answer = () => new Response("{}", { status: 500 });
-    await sweep(15);
-    answer = () => new Response("{}");
-    await sweep(30);
-    expect(posts).toHaveLength(2);
-    await sweep(45);
-    expect(posts).toHaveLength(2);
-  });
-
-  test("lists five and counts the rest", async () => {
-    await added(telegram, ["failed-jobs"]);
-    for (let n = 0; n < 7; n++) await job(5);
-    await sweep(15);
-    expect(posts[0]!.body.text).toContain("7 jobs failed");
-    expect(posts[0]!.body.text).toMatch(/and 2 more$/);
-  });
-
-  test("aren't posted to a chat that didn't ask, and start when it does", async () => {
-    const { id } = await added(telegram, ["long-wait"]);
-    await job(5);
-    await sweep(15);
-    expect(posts).toEqual([]);
-    await db
-      .update(schema.chatChannel)
-      .set({ failedJobsTo: new Date(0) })
-      .where(eq(schema.chatChannel.id, id));
-    await testing.call(env, `/chat-channels/${id}`, cookie, { alerts: ["failed-jobs"] }, "PUT");
-    const [row] = await db.select().from(schema.chatChannel);
-    expect(row!.failedJobsTo!.getTime()).toBeGreaterThanOrEqual(start);
   });
 });
 

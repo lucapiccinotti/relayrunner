@@ -9,5 +9,6 @@ export const sampleChatChannels = (): ChatChannel[] => [
     alerts: ["long-wait", "runner-offline", "runner-problem", "routing-problem"],
     lastSentAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
     error: null,
+    pausedAt: null,
   },
 ];

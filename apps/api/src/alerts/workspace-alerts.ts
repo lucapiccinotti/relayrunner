@@ -40,6 +40,7 @@ const PROBLEM_TYPES = {
   "price-file": "integration-problem",
   "telemetry-paused": "integration-problem",
   "log-bucket-paused": "integration-problem",
+  "chat-paused": "integration-problem",
   "github-minutes-unread": "integration-problem",
   "runner-offline": "runner-offline",
   "runner-low-disk": "runner-problem",

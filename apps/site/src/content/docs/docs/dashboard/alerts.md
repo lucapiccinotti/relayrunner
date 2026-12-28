@@ -11,7 +11,7 @@ Owners and admins of a workspace get an email when something in it needs a fix:
 - **Long job waits**: 3 or more routed jobs have each waited over 30 minutes for a runner, or one has waited over 2 hours. See [When jobs wait a long time](#when-jobs-wait-a-long-time).
 - **A provider that stops starting jobs**: the last 3 or more jobs you sent to one of a hosted provider's runner types waited over 10 minutes without a runner, or failed in setup. See [When a provider stops starting jobs](#when-a-provider-stops-starting-jobs). It shares the switch for long job waits.
 - **Relay limits**: your workspace passes its [relay limit](/docs/concepts/runner-order#relay-limits) for the minute or, on the Free plan, the day. The email for the daily limit links to the Plan page, where you can upgrade. It shares the switch for jobs that can't be routed.
-- **Integration problems**: the GitHub App is paused, a provider rejects its API token, or a telemetry export or log archive paused.
+- **Integration problems**: the GitHub App is paused, a provider rejects its API token, a telemetry export or log archive paused, or a chat that gets your alerts paused.
 
 ## How often they arrive
 
@@ -42,13 +42,11 @@ Check the provider's status page first, then your plan limits and billing there.
 Your workspace can also post its alerts to Telegram, Slack or Discord. An owner or admin adds a chat in **Settings → Notifications → Chat** and picks which alerts go there:
 
 - **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) and add it to the group or channel. Then paste the bot's token and the chat's ID, such as `-1001234567890`, or a public channel's name, such as `@your_channel`. To get the messages yourself, start a chat with the bot first and use your own chat ID.
-- **Slack or Discord**: make an incoming webhook for the channel and paste its URL.
+- **Slack or Discord**: make an incoming webhook for the channel and paste its URL. To post to a Discord thread, add `?thread_id=` and the thread's ID to the end.
 
 Adding a chat posts a first message there, and saves the chat once that message arrives. The token or webhook is stored encrypted and never shown again. A workspace can post to up to 5 chats.
 
-A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why.
-
-**Failed jobs** only go to chats, and they're off until you turn them on. Every 15 minutes, a chat that asks for them gets one message with the jobs that failed on a repo's default branch, with links to the first 5. Pull requests aren't included.
+A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why. After three days or more without one getting through, the chat pauses and owners and admins get an email. Fix the bot or webhook, then press **Send a test** to start it again. If the token or webhook URL changed, remove the chat and add it again.
 
 ## Ask an agent or the CLI
 
