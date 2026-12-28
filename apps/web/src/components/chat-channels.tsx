@@ -17,8 +17,10 @@ import { errorText } from "@/lib/api";
 import {
   addChatChannel,
   type ChatChannel,
+  findTelegramChats,
   removeChatChannel,
   setChatAlerts,
+  type TelegramChat,
   testChatChannel,
 } from "@/lib/chat-channels";
 import { cn } from "@/lib/utils";
@@ -271,7 +273,7 @@ function AddChannel({
           </Field>
           <Field
             label="Chat ID"
-            hint="A chat, group or channel the bot is in, such as -1001234567890 or @your_channel."
+            hint="Find it below, or enter one such as -1001234567890 or @your_channel."
           >
             <Input
               autoComplete="off"
@@ -281,6 +283,7 @@ function AddChannel({
               onChange={(e) => setChat(e.target.value)}
             />
           </Field>
+          <TelegramChats token={token} chat={chat} onPick={setChat} />
         </div>
       ) : (
         <Field
@@ -310,6 +313,81 @@ function AddChannel({
       </div>
       <NoticeText notice={notice} />
     </form>
+  );
+}
+
+const CHAT_TYPES: Record<TelegramChat["type"], string> = {
+  private: "direct",
+  group: "group",
+  supergroup: "group",
+  channel: "channel",
+};
+
+/** Lists the chats the bot heard from, to pick one without looking up its ID. */
+function TelegramChats({
+  token,
+  chat,
+  onPick,
+}: {
+  token: string;
+  chat: string;
+  onPick: (id: string) => void;
+}) {
+  const [found, setFound] = useState<Awaited<ReturnType<typeof findTelegramChats>> | null>(null);
+  const { pending, notice, run } = useAction();
+  const find = () =>
+    run(async () => {
+      setFound(null);
+      const next = await findTelegramChats(token);
+      setFound(next);
+      if (next.chats.length === 1) onPick(next.chats[0]!.id);
+      return null;
+    });
+  return (
+    <div className="grid justify-items-start gap-2 text-sm sm:col-span-2">
+      <Button size="sm" variant="outline" type="button" disabled={pending || !token} onClick={find}>
+        {pending ? "Looking…" : found ? "Look again" : "Find my chats"}
+      </Button>
+      <div role="status" className="grid gap-2">
+        {found && found.chats.length === 0 && (
+          <p className="text-muted-foreground">
+            Nothing yet.{" "}
+            <a
+              href={`https://t.me/${found.bot}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary underline underline-offset-4"
+            >
+              Open @{found.bot}
+            </a>{" "}
+            and press Start, or add it to a group or channel. Then look again.
+          </p>
+        )}
+        {found && found.chats.length > 0 && (
+          <div
+            role="group"
+            aria-label={`Chats @${found.bot} is in`}
+            className="flex flex-wrap gap-2"
+          >
+            {found.chats.map(({ id, name, type }) => (
+              <Button
+                key={id}
+                type="button"
+                size="sm"
+                variant={id === chat ? "default" : "outline"}
+                aria-pressed={id === chat}
+                className="max-w-full"
+                onClick={() => onPick(id)}
+              >
+                <span className="truncate">{name}</span>
+                <span className="opacity-70">{CHAT_TYPES[type]}</span>
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+      <NoticeText notice={notice} />
+    </div>
   );
 }
 

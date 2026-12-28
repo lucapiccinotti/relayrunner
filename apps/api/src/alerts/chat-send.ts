@@ -12,11 +12,12 @@ export type ChatTarget =
 
 export type ChatResult = { ok: true } | { ok: false; error: string };
 
-const TIMEOUT_MS = 5_000;
+export const TIMEOUT_MS = 5_000;
 // Telegram takes 4,096 characters and Discord 2,000. Slack takes far more, but nobody reads it.
 const MAX_CHARS: Record<ChatKind, number> = { telegram: 4_000, slack: 4_000, discord: 1_900 };
 
-const BOT_TOKEN = /^\d{5,20}:[\w-]{30,100}$/;
+export const BOT_TOKEN = /^\d{5,20}:[\w-]{30,100}$/;
+export const BAD_TOKEN = "Paste the whole bot token from @BotFather, like 123456789:AAE…";
 // A chat's number (negative for a group or channel), or a public channel's @name.
 const TELEGRAM_CHAT = /^(-?\d{1,20}|@\w{4,32})$/;
 const WEBHOOKS = {
@@ -30,8 +31,7 @@ const WEBHOOKS = {
 /** The target as it's saved, or why it can't be one. */
 export function readTarget(input: ChatTarget): { target: ChatTarget } | { problem: string } {
   if (input.kind === "telegram") {
-    if (!BOT_TOKEN.test(input.token))
-      return { problem: "Paste the whole bot token from @BotFather, like 123456789:AAE…" };
+    if (!BOT_TOKEN.test(input.token)) return { problem: BAD_TOKEN };
     if (!TELEGRAM_CHAT.test(input.chat))
       return { problem: "Enter the chat's ID, like -1001234567890, or a public channel's @name." };
     return { target: { kind: "telegram", token: input.token, chat: input.chat } };
@@ -99,7 +99,7 @@ export async function postToChat(
   }
 }
 
-async function refusal(kind: ChatKind, name: string, response: Response) {
+export async function refusal(kind: ChatKind, name: string, response: Response) {
   if (kind !== "telegram") {
     await response.body?.cancel();
     return [401, 403, 404, 410].includes(response.status)
