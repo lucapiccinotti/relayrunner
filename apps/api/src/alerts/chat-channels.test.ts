@@ -147,6 +147,7 @@ test("members can look, and only the workspace's owners and admins can change it
   for (const [path, body, method] of [
     [`/chat-channels/${id}`, { alerts: ["runner-offline"] }, "PUT"],
     [`/chat-channels/${id}/test`, {}, "POST"],
+    [`/chat-channels/${id}/pause`, {}, "POST"],
     [`/chat-channels/${id}`, undefined, "DELETE"],
   ] as const)
     expect((await testing.call(env, path, other.cookie, body, method)).status).toBe(404);
@@ -248,6 +249,56 @@ describe("alerts", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test("skip a chat someone paused, which isn't a problem, until it's resumed", async () => {
+    const { id } = await added(telegram, ["runner-offline"]);
+    const post = async (what: string) =>
+      (await testing.call(env, `/chat-channels/${id}/${what}`, cookie, {})).json();
+    // An alert on its way as someone pauses doesn't start the chat again, or fail it.
+    for (const status of [200, 500]) {
+      vi.stubGlobal("fetch", async () => {
+        await post("pause");
+        return new Response("{}", { status });
+      });
+      await sendWorkspaceAlerts(env, db, [offline()]);
+      expect((await list())[0]).toMatchObject({ pausedAt: expect.any(String), error: null });
+      vi.stubGlobal("fetch", async () => new Response("{}"));
+      expect(await post("test")).toMatchObject({ channel: { pausedAt: null } });
+    }
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      return answer();
+    });
+    await post("pause");
+    await post("pause");
+    await sendWorkspaceAlerts(env, db, [offline()]);
+    expect(posts).toEqual([]);
+    expect(email).toHaveBeenCalled();
+
+    // Resuming a chat that's gone says why, and it stays paused.
+    answer = () => new Response("{}", { status: 401 });
+    expect(await post("test")).toMatchObject({
+      sent: { ok: false },
+      channel: { pausedAt: expect.any(String), error: "Telegram doesn't know that bot token." },
+    });
+    expect(await findIntegrationProblems(db)).toEqual([]);
+    answer = () => new Response("{}");
+    await post("test");
+    await sendWorkspaceAlerts(env, db, [offline()]);
+    expect(posts.at(-1)!.body.text).toContain("build-mac is offline");
+
+    const activity = await testing.call(env, "/activity?filter=settings", cookie);
+    const { items } = (await activity.json()) as { items: { data: { change: string } }[] };
+    expect(items.map(({ data }) => data.change).reverse()).toEqual([
+      "added",
+      "paused",
+      "resumed",
+      "paused",
+      "resumed",
+      "paused",
+      "resumed",
+    ]);
   });
 
   test("still go out by email before the table's migration", async () => {
