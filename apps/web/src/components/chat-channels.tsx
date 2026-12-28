@@ -395,7 +395,8 @@ function AddChannel({
               onChange={(e) => setChat(e.target.value)}
             />
           </Field>
-          <TelegramChats token={token} chat={chat} onPick={setChat} />
+          {/* Another token is another bot, so its chats are looked for again. */}
+          <TelegramChats key={token} token={token} chat={chat} onPick={setChat} />
         </div>
       ) : kind === "webhook" ? (
         <div className="grid gap-4 sm:grid-cols-2">

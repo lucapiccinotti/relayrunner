@@ -76,7 +76,7 @@ A webhook sends the alerts to your own server, or to a tool such as n8n or Zapie
 }
 ```
 
-`text` is what a chat would show. The first message and **Send a test** have the type `test` and no `alerts`. More types can come later, so ignore the ones you don't know. Answer with a 2xx status within 5 seconds. Redirects aren't followed.
+`text` is what a chat would show. The first message and **Send a test** have the type `test` and no `alerts`. More types can come later, so ignore the ones you don't know. Answer with a 2xx status within 5 seconds. Redirects aren't followed. A message that fails isn't sent again, so treat the webhook as a notice, not a record.
 
 Each message is signed the [Standard Webhooks](https://www.standardwebhooks.com/) way, in its `webhook-id`, `webhook-timestamp` and `webhook-signature` headers. Check the signature with one of their libraries and your signing secret, so nobody else can send you alerts.
 

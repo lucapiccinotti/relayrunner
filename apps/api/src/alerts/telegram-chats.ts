@@ -2,7 +2,7 @@
  * The chats a Telegram bot heard from lately, so nobody has to look up a chat's ID. Telegram has no
  * list of a bot's chats: it only hands over the messages and invitations of the last day that nothing
  * has read yet. They're read without confirming them or changing which kinds the bot gets, so another
- * program that uses the bot still sees them.
+ * program that uses the bot still sees them, though Telegram can cut short its wait for new ones.
  */
 import { AppError } from "@relayrunner/errors";
 import { z } from "zod";
