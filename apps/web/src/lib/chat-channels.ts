@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 export type ChatChannel = {
   id: string;
   kind: ChatKind;
-  /** The Telegram chat, or the webhook URL's last four characters. */
+  /** The Telegram chat's name (or its ID), or the webhook URL's last four characters. */
   hint: string;
   alerts: ChatAlert[];
   lastSentAt: string | null;
@@ -28,6 +28,23 @@ export function addChatChannel(target: ChatTarget, alerts: ChatAlert[]) {
   return api<ChatChannel>("/chat-channels", {
     method: "POST",
     body: JSON.stringify({ target, alerts }),
+  });
+}
+
+/** A chat a Telegram bot heard from in the last day. */
+export type TelegramChat = {
+  id: string;
+  name: string;
+  type: "private" | "group" | "supergroup" | "channel";
+};
+
+/** A bot and its chats, the latest heard from first. Null when another program reads its messages. */
+export type TelegramBot = { bot: string; chats: TelegramChat[] | null };
+
+export function findTelegramChats(token: string) {
+  return api<TelegramBot>("/chat-channels/telegram-chats", {
+    method: "POST",
+    body: JSON.stringify({ token }),
   });
 }
 

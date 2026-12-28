@@ -2506,7 +2506,7 @@ export const chatChannel = sqliteTable(
     // "v<key version>.<iv>.<ciphertext>" of a JSON ChatTarget: the webhook URL, or the bot's token
     // and the chat.
     target: text("target").notNull(),
-    // What the dashboard shows of it: the Telegram chat, or the webhook URL's last four characters.
+    // What the dashboard shows of it: the Telegram chat's name (or its ID), or the webhook URL's last four characters.
     hint: text("hint").notNull(),
     alerts: text("alerts", { mode: "json" }).$type<ChatAlert[]>().notNull(),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),

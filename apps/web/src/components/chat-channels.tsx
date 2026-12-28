@@ -4,6 +4,7 @@ import {
   CHAT_KINDS,
   CHAT_NAMES,
   type ChatAlert,
+  DEFAULT_CHAT_ALERTS,
   type ChatKind,
 } from "@relayrunner/email/catalog";
 import {
@@ -14,6 +15,9 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { AlertChoices } from "@/components/alert-choices";
+import { NoticeText, useAction } from "@/components/chat-action";
+import { TelegramSetup } from "@/components/telegram-setup";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,25 +27,18 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { timeAgo } from "@/lib/activity";
-import { errorText } from "@/lib/api";
 import {
   addChatChannel,
   type ChatChannel,
+  type ChatTarget,
   pauseChatChannel,
   removeChatChannel,
   setChatAlerts,
   testChatChannel,
 } from "@/lib/chat-channels";
-import { cn } from "@/lib/utils";
-
-// Failed jobs can be many, so a chat only gets them once someone asks.
-const DEFAULT_ALERTS = CHAT_ALERT_IDS.filter((id) => id !== "failed-jobs");
-
-type Notice = { ok: boolean; text: string } | null;
 
 /** The chats the workspace posts its alerts to, and for owners and admins, the way to change them. */
 export function ChatChannelsCard({
@@ -54,8 +51,7 @@ export function ChatChannelsCard({
   manager: boolean;
 }) {
   const [channels, setChannels] = useState(loaded);
-  // The kind the form opens on, while adding one.
-  const [adding, setAdding] = useState<ChatKind | null>(null);
+  const [adding, setAdding] = useState(false);
   const update = (next: ChatChannel) =>
     setChannels(channels.map((channel) => (channel.id === next.id ? next : channel)));
   return (
@@ -67,33 +63,6 @@ export function ChatChannelsCard({
           {!manager && " An owner or admin can change this."}
         </CardDescription>
       </CardHeader>
-      {!channels.length && !adding && (
-        <ul className="grid gap-3 px-4 py-4 sm:grid-cols-3">
-          {CHAT_KINDS.map((kind) => (
-            <li
-              key={kind}
-              className="flex flex-col items-start gap-2 rounded-lg border border-line-soft p-3 text-sm"
-            >
-              <div className="flex w-full flex-wrap items-center justify-between gap-2">
-                <span className="font-medium">{CHAT_NAMES[kind]}</span>
-                <Badge variant="idle">Not connected</Badge>
-              </div>
-              <p className="text-muted-foreground">{NEEDS[kind]}</p>
-              {manager && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  className="mt-auto"
-                  aria-label={`Connect ${CHAT_NAMES[kind]}`}
-                  onClick={() => setAdding(kind)}
-                >
-                  Connect
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
       {channels.map((channel) => (
         <ChannelRow
           key={channel.id}
@@ -104,34 +73,25 @@ export function ChatChannelsCard({
         />
       ))}
       {manager &&
-        (adding ? (
-          <AddChannel
-            initial={adding}
+        (adding || !channels.length ? (
+          <AddChat
             onAdd={(channel) => {
               setChannels([...channels, channel]);
-              setAdding(null);
+              setAdding(false);
             }}
-            onCancel={() => setAdding(null)}
+            onCancel={channels.length ? () => setAdding(false) : undefined}
           />
         ) : (
-          channels.length > 0 && (
-            <div className="px-4 py-3">
-              <Button size="sm" variant="outline" onClick={() => setAdding("telegram")}>
-                <PlusIcon aria-hidden />
-                Add a chat
-              </Button>
-            </div>
-          )
+          <div className="px-4 py-3">
+            <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+              <PlusIcon aria-hidden />
+              Add a chat
+            </Button>
+          </div>
         ))}
     </Card>
   );
 }
-
-const NEEDS: Record<ChatKind, string> = {
-  telegram: "Your own bot's token and a chat ID.",
-  slack: "An incoming webhook for a channel.",
-  discord: "A channel's webhook.",
-};
 
 function summary(channels: ChatChannel[], workspace: string) {
   if (!channels.length) return `Post ${workspace}'s alerts to a chat too.`;
@@ -140,24 +100,6 @@ function summary(channels: ChatChannel[], workspace: string) {
   return on === channels.length
     ? `${workspace}'s alerts go to ${chats(on)}.`
     : `${workspace}'s alerts go to ${on} of ${chats(channels.length)}.`;
-}
-
-/** Runs one change at a time and keeps what it said. */
-function useAction() {
-  const [pending, setPending] = useState(false);
-  const [notice, setNotice] = useState<Notice>(null);
-  async function run(action: () => Promise<Notice>) {
-    setPending(true);
-    setNotice(null);
-    try {
-      setNotice(await action());
-    } catch (caught) {
-      setNotice({ ok: false, text: errorText(caught) });
-    } finally {
-      setPending(false);
-    }
-  }
-  return { pending, notice, run };
 }
 
 function ChannelRow({
@@ -347,147 +289,101 @@ function ChannelStatus({ channel }: { channel: ChatChannel }) {
   return null;
 }
 
-function AddChannel({
-  initial,
+/** Telegram, Slack and Discord, each on a row that opens to connect it. */
+function AddChat({
   onAdd,
   onCancel,
 }: {
-  initial: ChatKind;
   onAdd: (channel: ChatChannel) => void;
+  onCancel?: () => void;
+}) {
+  const [open, setOpen] = useState<ChatKind | null>(null);
+  const connect = async (target: ChatTarget, alerts: ChatAlert[]) =>
+    onAdd(await addChatChannel(target, alerts));
+  const close = () => setOpen(null);
+  return (
+    <>
+      {CHAT_KINDS.map((kind) =>
+        kind !== open ? (
+          <div key={kind} className="flex min-h-14 items-center gap-3 px-4 py-3 text-sm">
+            <span className="font-medium">{CHAT_NAMES[kind]}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto"
+              aria-label={`Connect ${CHAT_NAMES[kind]}`}
+              onClick={() => setOpen(kind)}
+            >
+              Connect
+            </Button>
+          </div>
+        ) : kind === "telegram" ? (
+          <TelegramSetup key={kind} onConnect={connect} onCancel={close} />
+        ) : (
+          <WebhookSetup key={kind} kind={kind} onConnect={connect} onCancel={close} />
+        ),
+      )}
+      {onCancel && !open && (
+        <div className="px-4 py-3">
+          <Button size="sm" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function WebhookSetup({
+  kind,
+  onConnect,
+  onCancel,
+}: {
+  kind: "slack" | "discord";
+  onConnect: (target: ChatTarget, alerts: ChatAlert[]) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [kind, setKind] = useState(initial);
-  const [token, setToken] = useState("");
-  const [chat, setChat] = useState("");
   const [url, setUrl] = useState("");
-  const [alerts, setAlerts] = useState<ChatAlert[]>(DEFAULT_ALERTS);
+  const [alerts, setAlerts] = useState<ChatAlert[]>(DEFAULT_CHAT_ALERTS);
   const { pending, notice, run } = useAction();
-  const name = CHAT_NAMES[kind];
-
   function submit(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
-      onAdd(
-        await addChatChannel(kind === "telegram" ? { kind, token, chat } : { kind, url }, alerts),
-      );
+      await onConnect({ kind, url }, alerts);
       return null;
     });
   }
-
   return (
-    <form onSubmit={submit} className="grid gap-4 bg-secondary/30 px-4 py-4">
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Where to post">
-        {CHAT_KINDS.map((each) => (
-          <Button
-            key={each}
-            type="button"
-            size="sm"
-            variant={each === kind ? "default" : "outline"}
-            aria-pressed={each === kind}
-            onClick={() => {
-              setKind(each);
-              setUrl("");
-            }}
-          >
-            {CHAT_NAMES[each]}
-          </Button>
-        ))}
-      </div>
-      {kind === "telegram" ? (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="Bot token"
-            hint="Make a bot with @BotFather. The token is stored encrypted."
-          >
-            <Input
-              type="password"
-              autoComplete="off"
-              required
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-            />
-          </Field>
-          <Field
-            label="Chat ID"
-            hint="A chat, group or channel the bot is in, such as -1001234567890 or @your_channel."
-          >
-            <Input
-              autoComplete="off"
-              spellCheck={false}
-              required
-              value={chat}
-              onChange={(e) => setChat(e.target.value)}
-            />
-          </Field>
-        </div>
-      ) : (
-        <Field
-          label="Webhook URL"
-          hint={`Make an incoming webhook for the channel in ${name}. The URL is stored encrypted.`}
+    <form onSubmit={submit} className="grid gap-3 px-4 py-3 text-sm">
+      <div className="flex min-h-8 items-center gap-3">
+        <span className="font-medium">{CHAT_NAMES[kind]}</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="ml-auto"
+          disabled={pending}
+          onClick={onCancel}
         >
-          <Input
-            type="password"
-            autoComplete="off"
-            required
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-        </Field>
-      )}
-      <AlertChoices alerts={alerts} onChange={setAlerts} disabled={pending} />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={pending || !alerts.length}>
-          {pending ? "Posting…" : `Add ${name}`}
-        </Button>
-        <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={onCancel}>
           Cancel
         </Button>
-        <span className="text-xs text-muted-foreground">
-          Adding it posts a first message there.
-        </span>
       </div>
+      <Input
+        type="password"
+        autoComplete="off"
+        autoFocus
+        required
+        aria-label="Webhook URL"
+        placeholder="Paste the channel's incoming webhook URL"
+        value={url}
+        disabled={pending}
+        onChange={(e) => setUrl(e.target.value)}
+      />
+      <AlertChoices alerts={alerts} onChange={setAlerts} disabled={pending} />
       <NoticeText notice={notice} />
+      <Button type="submit" className="justify-self-start" disabled={pending || !alerts.length}>
+        {pending ? "Connecting…" : "Connect"}
+      </Button>
     </form>
-  );
-}
-
-function AlertChoices({
-  alerts,
-  onChange,
-  disabled,
-}: {
-  alerts: ChatAlert[];
-  onChange: (alerts: ChatAlert[]) => void;
-  disabled: boolean;
-}) {
-  return (
-    <fieldset className="grid gap-1" disabled={disabled}>
-      <legend className="mb-1 text-sm font-medium">Alerts to post</legend>
-      {CHAT_ALERT_IDS.map((id) => (
-        <label key={id} className="flex cursor-pointer gap-3 py-1.5 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4 accent-[var(--color-go)]"
-            checked={alerts.includes(id)}
-            onChange={(e) =>
-              onChange(e.target.checked ? [...alerts, id] : alerts.filter((each) => each !== id))
-            }
-          />
-          <span className="grid gap-0.5">
-            <span className="font-medium">{CHAT_ALERTS[id].label}</span>
-            <span className="text-muted-foreground">{CHAT_ALERTS[id].description}</span>
-          </span>
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
-function NoticeText({ notice }: { notice: Notice }) {
-  if (!notice) return null;
-  return (
-    <p role="status" className={cn("text-sm", notice.ok ? "text-go" : "text-destructive")}>
-      {notice.text}
-    </p>
   );
 }
