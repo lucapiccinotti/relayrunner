@@ -50,6 +50,8 @@ Each chat shows how many alerts it gets, and whether it's failing or paused. Ope
 
 A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why. After three days or more without one getting through, the chat pauses and owners and admins get an email. Fix the bot or webhook, then press **Resume**, which posts a test message and starts the chat again once it arrives. If the token or webhook URL changed, remove the chat and add it again.
 
+A chat can also get the **weekly CI digest**: on Mondays, last week's CI minutes, runs, spend and what changed, as the email says them. Tick **Weekly CI digest** when you add the chat, or later in its alerts menu.
+
 ## Ask an agent or the CLI
 
 You can read the same alerts without waiting for an email:
