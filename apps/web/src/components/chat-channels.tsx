@@ -341,7 +341,7 @@ function ChannelStatus({ channel }: { channel: ChatChannel }) {
         Failing
       </Badge>
     );
-  return <Badge variant="go">Active</Badge>;
+  return null;
 }
 
 function AddChannel({
