@@ -5,13 +5,13 @@ import { api } from "@/lib/api";
 export type ChatChannel = {
   id: string;
   kind: ChatKind;
-  /** The Telegram chat, the last four characters of Slack's or Discord's webhook, or your webhook's host. */
+  /** The Telegram chat's name (or its ID), a webhook URL's last four characters, or your webhook's host. */
   hint: string;
   alerts: ChatAlert[];
   lastSentAt: string | null;
   /** Why the last message didn't arrive. */
   error: string | null;
-  /** When it stopped posting, after failing for days. A test that arrives starts it again. */
+  /** When it stopped posting: paused here, or failing for days. A test that arrives starts it again. */
   pausedAt: string | null;
 };
 
@@ -32,11 +32,32 @@ export function addChatChannel(target: ChatTarget, alerts: ChatAlert[]) {
   });
 }
 
+/** A chat a Telegram bot heard from in the last day. */
+export type TelegramChat = {
+  id: string;
+  name: string;
+  type: "private" | "group" | "supergroup" | "channel";
+};
+
+/** A bot and its chats, the latest heard from first. Null when another program reads its messages. */
+export type TelegramBot = { bot: string; chats: TelegramChat[] | null };
+
+export function findTelegramChats(token: string) {
+  return api<TelegramBot>("/chat-channels/telegram-chats", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
 export function setChatAlerts(id: string, alerts: ChatAlert[]) {
   return api<ChatChannel>(`/chat-channels/${id}`, {
     method: "PUT",
     body: JSON.stringify({ alerts }),
   });
+}
+
+export function pauseChatChannel(id: string) {
+  return api<ChatChannel>(`/chat-channels/${id}/pause`, { method: "POST", body: "{}" });
 }
 
 export function testChatChannel(id: string) {

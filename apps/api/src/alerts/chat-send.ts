@@ -7,6 +7,7 @@
  * has it can post there, so it never goes in a log or an error.
  */
 import { CHAT_NAMES, type ChatAlert, type ChatKind } from "@relayrunner/email/catalog";
+import { z } from "zod";
 import { hmacKey } from "../hmac.ts";
 import { secretBytes, signWebhook } from "../operator/event-webhooks.ts";
 import { esc } from "../operator/notify.ts";
@@ -19,20 +20,38 @@ export type ChatTarget =
 
 /** What a webhook gets besides the text a chat shows. */
 export type ChatEvent = {
-  type: "test" | "alerts";
+  type: "test" | "alerts" | "digest";
   workspace: string;
   alerts?: { kind: ChatAlert; title: string; body: string; url: string }[];
 };
 
-export type ChatResult = { ok: true } | { ok: false; error: string };
+/** `chat` is the name Telegram gave the chat it posted to. */
+export type ChatResult = { ok: true; chat?: string } | { ok: false; error: string };
 
-const TIMEOUT_MS = 5_000;
+export const TIMEOUT_MS = 5_000;
 // Telegram takes 4,096 characters and Discord 2,000. Slack takes far more, but nobody reads it.
 const MAX_CHARS = { telegram: 4_000, slack: 4_000, discord: 1_900 };
 
-const BOT_TOKEN = /^\d{5,20}:[\w-]{30,100}$/;
+export const BOT_TOKEN = /^\d{5,20}:[\w-]{30,100}$/;
+export const BAD_TOKEN = "Paste the whole bot token from @BotFather, like 123456789:AAE…";
 // A chat's number (negative for a group or channel), or a public channel's @name.
 const TELEGRAM_CHAT = /^(-?\d{1,20}|@\w{4,32})$/;
+
+/** A chat as Telegram describes it: a group or channel has a title, and a person a name. */
+export const TelegramChatAnswer = z.object({
+  id: z.number(),
+  title: z.string().optional(),
+  first_name: z.string().optional(),
+  last_name: z.string().optional(),
+  username: z.string().optional(),
+});
+
+export const telegramChatName = (chat: z.infer<typeof TelegramChatAnswer>) =>
+  chat.title ||
+  [chat.first_name, chat.last_name].filter(Boolean).join(" ") ||
+  chat.username ||
+  String(chat.id);
+
 const WEBHOOKS = {
   slack: { hosts: ["hooks.slack.com"], path: /^\/services\/\w+\/\w+\/\w+$/ },
   discord: {
@@ -44,8 +63,7 @@ const WEBHOOKS = {
 /** The target as it's saved, or why it can't be one. */
 export function readTarget(input: ChatTarget): { target: ChatTarget } | { problem: string } {
   if (input.kind === "telegram") {
-    if (!BOT_TOKEN.test(input.token))
-      return { problem: "Paste the whole bot token from @BotFather, like 123456789:AAE…" };
+    if (!BOT_TOKEN.test(input.token)) return { problem: BAD_TOKEN };
     if (!TELEGRAM_CHAT.test(input.chat))
       return { problem: "Enter the chat's ID, like -1001234567890, or a public channel's @name." };
     return { target: { kind: "telegram", token: input.token, chat: input.chat } };
@@ -81,8 +99,8 @@ function readWebhook({ url, secret }: ChatTarget & { kind: "webhook" }) {
 }
 
 /**
- * What the dashboard shows of a target: the Telegram chat, the last four characters of Slack's or
- * Discord's webhook, or the host of the workspace's own.
+ * What the dashboard shows of a target until a message names its chat: the Telegram ID, the end of
+ * Slack's or Discord's webhook, or the host of the workspace's own.
  */
 export function targetHint(target: ChatTarget) {
   if (target.kind === "telegram") return target.chat;
@@ -153,6 +171,7 @@ export async function postToChat(
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.ok) {
+      if (target.kind === "telegram") return { ok: true, chat: await postedTo(response) };
       await response.body?.cancel();
       return { ok: true };
     }
@@ -163,7 +182,15 @@ export async function postToChat(
   }
 }
 
-async function refusal(kind: ChatKind, name: string, response: Response) {
+const Posted = z.object({ result: z.object({ chat: TelegramChatAnswer }) });
+
+/** The name of the chat Telegram says it posted to. The message arrived whether or not it's there. */
+async function postedTo(response: Response) {
+  const answer = Posted.safeParse(await response.json().catch(() => null));
+  return answer.success ? telegramChatName(answer.data.result.chat) : undefined;
+}
+
+export async function refusal(kind: ChatKind, name: string, response: Response) {
   if (kind !== "telegram") {
     await response.body?.cancel();
     if (kind === "webhook") return `${name} answered ${response.status}.`;

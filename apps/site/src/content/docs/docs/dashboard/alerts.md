@@ -1,6 +1,6 @@
 ---
 title: Alerts
-description: Get an email or a Telegram, Slack or Discord message when a runner goes offline, jobs wait a long time or a provider stops starting them.
+description: Get an email, a Telegram, Slack or Discord message, or a webhook call when a runner goes offline, jobs wait a long time or a provider stops starting them.
 ---
 
 Owners and admins of a workspace get an email when something in it needs a fix:
@@ -41,13 +41,17 @@ Check the provider's status page first, then your plan limits and billing there.
 
 Your workspace can also post its alerts to Telegram, Slack, Discord or a webhook of your own. An owner or admin adds a chat in **Settings → Notifications → Chat** and picks which alerts go there:
 
-- **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) and add it to the group or channel. Then paste the bot's token and the chat's ID, such as `-1001234567890`, or a public channel's name, such as `@your_channel`. To get the messages yourself, start a chat with the bot first and use your own chat ID.
+- **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) and add it to the group or channel. To get the messages yourself, start a chat with the bot instead. Then paste the bot's token. The chats the bot heard from in the last day show up in a menu, and you pick one. If yours isn't there, press **Enter a chat ID** and type its ID, such as `-1001234567890`, or a public channel's name, such as `@your_channel`.
 - **Slack or Discord**: make an incoming webhook for the channel and paste its URL. To post to a Discord thread, add `?thread_id=` and the thread's ID to the end.
 - **Webhook**: enter an https URL that takes a POST, and copy the signing secret. See [Use your own webhook](#use-your-own-webhook).
 
 Adding a chat posts a first message there, and saves the chat once that message arrives. The token or webhook is stored encrypted and never shown again. A workspace can post to up to 5 chats.
 
-A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why. After three days or more without one getting through, the chat pauses and owners and admins get an email. Fix the bot or webhook, then press **Send a test** to start it again. If the token or webhook URL changed, remove the chat and add it again.
+Each chat shows how many alerts it gets, and whether it's failing or paused. Open that menu to see or change which ones. **Pause** stops its alerts until you press **Resume**. Emails still go out.
+
+A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why. After three days or more without one getting through, the chat pauses and owners and admins get an email. Fix the bot or webhook, then press **Resume**, which posts a test message and starts the chat again once it arrives. If the token or webhook URL changed, remove the chat and add it again.
+
+A chat can also get the **weekly CI digest**: on Mondays, last week's CI minutes, runs, spend and what changed, as the email says them. Tick **Weekly CI digest** when you add the chat, or later in its alerts menu.
 
 ### Use your own webhook
 
@@ -72,7 +76,7 @@ A webhook sends the alerts to your own server, or to a tool such as n8n or Zapie
 }
 ```
 
-`text` is what a chat would show. The first message and **Send a test** have the type `test` and no `alerts`. More types can come later, so ignore the ones you don't know. Answer with a 2xx status within 5 seconds. Redirects aren't followed. A message that fails isn't sent again, so treat the webhook as a notice, not a record.
+`text` is what a chat would show. The first message and **Send a test** have the type `test` and no `alerts`. The weekly digest has the type `digest` and no `alerts` either. More types can come later, so ignore the ones you don't know. Answer with a 2xx status within 5 seconds. Redirects aren't followed. A message that fails isn't sent again, so treat the webhook as a notice, not a record.
 
 Each message is signed the [Standard Webhooks](https://www.standardwebhooks.com/) way, in its `webhook-id`, `webhook-timestamp` and `webhook-signature` headers. Check the signature with one of their libraries and your signing secret, so nobody else can send you alerts.
 
