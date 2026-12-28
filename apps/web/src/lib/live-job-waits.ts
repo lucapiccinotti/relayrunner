@@ -26,8 +26,15 @@ export function runnerCounts(machines: Machine[]) {
   return { total, running, idle, offline, paused };
 }
 
-/** Why a queued job is still waiting. `problem` marks a wait that won't end on its own. */
-export type WaitReason = { text: string; problem: boolean };
+/**
+ * Why a queued job is still waiting. `problem` marks a wait that won't end on its own. `holding` is
+ * the jobs known to take the slots it waits for: busyText (running-now.ts) says when one frees.
+ */
+export type WaitReason = { text: string; problem: boolean; holding?: LiveJob[] };
+
+// The label of a job in line for any of several machines, none of them chosen yet: its route's, or
+// the one the runners added from GitHub share (apps/api/src/routing/labels.ts, github-runners.ts).
+const IN_LINE = /^rr-([0-9a-f]{12}|pool-[0-9a-f]{8})$/i;
 
 /** Every one of the job's labels is one of the runner's, as GitHub matches them: ignoring case. */
 function hasLabels(job: string[], runner: string[] | undefined) {
@@ -48,8 +55,11 @@ export function waitReason(
   job: LiveJob,
   env: Environment | undefined,
   machines: Machine[],
+  running: LiveJob[] = [],
 ): WaitReason {
   const provider = job.environment.split(":")[0];
+  const holding = (on: Machine[]) =>
+    running.filter((each) => on.some((machine) => `machine:${machine.id}` === each.environment));
   if (provider === "machine") {
     const machine = machines.find((each) => `machine:${each.id}` === job.environment);
     if (!machine) return { text: "Waiting for its machine", problem: false };
@@ -58,9 +68,12 @@ export function waitReason(
     // Past GitHub's cutoff, GitHub may stop sending it jobs at all.
     if (runnerUpdate(machine)?.overdue)
       return { text: `${machine.name} needs a runner update`, problem: true };
-    if (!capacity(machine.status).free) return { text: `${machine.name} is busy`, problem: false };
+    if (!capacity(machine.status).free)
+      return { text: `${machine.name} is busy`, problem: false, holding: holding([machine]) };
     return { text: `Starting on ${machine.name}`, problem: false };
   }
+  if (job.labels.some((label) => IN_LINE.test(label)))
+    return { text: "In line for a free machine", problem: false };
   if (provider === "self-hosted" || provider === "other") {
     const fits = machines.filter((machine) => !machine.revokedAt && matches(job, machine));
     if (!fits.length) return { text: `No runner with ${job.labels.join(", ")}`, problem: true };
@@ -73,7 +86,9 @@ export function waitReason(
     const idle = open.filter((machine) => capacity(machine.status).free).length;
     if (idle)
       return { text: `${idle} idle ${idle === 1 ? "runner" : "runners"} match`, problem: false };
-    return { text: `${open.length} matching, all busy`, problem: false };
+    const text =
+      open.length === 1 ? `${open[0]!.name} is busy` : `${open.length} matching, all busy`;
+    return { text, problem: false, holding: holding(open) };
   }
   if (provider === "github") return { text: "Waiting for GitHub", problem: false };
   if (provider === "container") return { text: "Waiting for a container", problem: false };

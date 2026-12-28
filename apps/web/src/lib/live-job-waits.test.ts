@@ -73,9 +73,7 @@ describe("waitReason", () => {
       text: "1 idle runner match",
       problem: false,
     });
-    expect(waitReason(job({}), undefined, [{ ...linux, status: busy }]).text).toBe(
-      "1 matching, all busy",
-    );
+    expect(waitReason(job({}), undefined, [{ ...linux, status: busy }]).text).toBe("a is busy");
     expect(waitReason(job({}), undefined, [{ ...linux, status: offline }])).toEqual({
       text: "Matching runners are offline",
       problem: true,
@@ -96,6 +94,27 @@ describe("waitReason", () => {
       isolatedLabels: ["self-hosted", "Linux"],
     });
     expect(waitReason(job({}), undefined, [mac]).problem).toBe(false);
+  });
+
+  test("finds the jobs on the busy machines a job waits for", () => {
+    const a = machine({ id: "a", name: "a", status: busy });
+    const b = machine({ id: "b", name: "b", status: busy });
+    const on = (id: number, environment: string) => job({ id, environment, startedAt: 0 });
+    const running = [on(2, "machine:a"), on(3, "machine:b"), on(4, "github:linux-2-core")];
+    const both = waitReason(job({}), undefined, [a, b], running);
+    expect(both.text).toBe("2 matching, all busy");
+    expect(both.holding?.map((each) => each.id)).toEqual([2, 3]);
+    const pinned = waitReason(job({ environment: "machine:b" }), undefined, [a, b], running);
+    expect(pinned.holding?.map((each) => each.id)).toEqual([3]);
+  });
+
+  test("a job in line for any machine isn't one that no runner matches", () => {
+    const studio = machine({ id: "m", name: "studio", status: busy });
+    for (const label of ["rr-0123456789ab", "rr-pool-0123abcd"])
+      expect(waitReason(job({ labels: [label] }), undefined, [studio])).toEqual({
+        text: "In line for a free machine",
+        problem: false,
+      });
   });
 
   test("names the cloud service a job waits for", () => {

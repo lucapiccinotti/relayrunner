@@ -41,7 +41,7 @@ import {
 } from "./evaluations";
 import { sampleJobTimes } from "./job-times";
 import { sampleJobTypeTimes, setSampleJobType } from "./job-types";
-import { sampleLiveJobs } from "./live-jobs";
+import { sampleLiveJobs, sampleSiteLiveJobs } from "./live-jobs";
 import {
   addSampleRunners,
   removeSampleMachine,
@@ -395,7 +395,7 @@ const ANSWERS: [RegExp, Answer][] = [
     },
   ],
   [/^\/runs\/filters$/, () => sampleFilterOptions()],
-  [/^\/runs\/live$/, () => sampleLiveJobs()],
+  [/^\/runs\/live$/, () => (sampleParam() === "site" ? sampleSiteLiveJobs() : sampleLiveJobs())],
   [
     /^\/runs\/jobs$/,
     (_, q) => {
