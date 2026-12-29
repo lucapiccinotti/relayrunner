@@ -100,15 +100,17 @@ async function lastSynced(db: Db, userId: string) {
 
 /**
  * The installations the user's GitHub token can see. "unverified" without a usable token or when
- * GitHub refuses it (revoked or expired), "unavailable" when GitHub doesn't answer.
+ * GitHub refuses it (revoked or expired), "unavailable" when GitHub doesn't answer, here or when
+ * renewing the token.
  */
 async function readInstallations(
   auth: Auth,
   db: Db,
   userId: string,
 ): Promise<GitHubInstallation[] | "unverified" | "unavailable"> {
-  const token = await userGitHubToken(auth, db, userId);
-  if (!token) return "unverified";
+  let unavailable = false;
+  const token = await userGitHubToken(auth, db, userId, () => (unavailable = true));
+  if (!token) return unavailable ? "unavailable" : "unverified";
   try {
     return await listUserInstallations(token);
   } catch (error) {
