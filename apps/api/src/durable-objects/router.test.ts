@@ -1,10 +1,13 @@
 import { relayInputs } from "@relayrunner/runner-order";
 import { LEASED_HOSTED_IDS } from "@relayrunner/providers/sandbox";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from "vitest";
 import type { Env } from "../env.ts";
 import { monthOf } from "../providers/prices/provider-spend.ts";
 import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
+import { createDb, schema } from "../db/index.ts";
+import { sealToken } from "../providers/connections/provider-tokens.ts";
+import { beam } from "../providers/limits/beam.ts";
 import { PROVIDER_LIMITS } from "../providers/limits/index.ts";
 import type { AccountLimits } from "../providers/limits/types.ts";
 import { memoryState } from "./test-state.ts";
@@ -36,12 +39,6 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
   listRunners: github.listRunners,
   addRunnerLabels: github.addRunnerLabels,
-}));
-
-const beam = vi.hoisted(() => ({ readBeamAccount: vi.fn() }));
-vi.mock("../providers/connections/beam-account.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../providers/connections/beam-account.ts")>()),
-  readBeamAccount: beam.readBeamAccount,
 }));
 
 const bead = vi.hoisted(() => ({ readBeadAccount: vi.fn() }));
@@ -109,6 +106,7 @@ describe("Router: jobs wait for a full machine", () => {
       await testEnv.DB.prepare(sql).bind(now).run();
     env = {
       ...testEnv,
+      PROVIDER_TOKEN_KEY: { get: async () => Buffer.alloc(32, 7).toString("base64") },
       MACHINE_LINK: {
         getByName: () => ({
           status: async () => ({
@@ -132,6 +130,18 @@ describe("Router: jobs wait for a full machine", () => {
     state = memoryState();
     router = new Router(state.ctx as never, env);
   });
+
+  // Saves a key for the provider's API.
+  const connect = async (provider: string) =>
+    createDb(env.DB)
+      .insert(schema.providerConnection)
+      .values({
+        workspaceId: "w1",
+        provider,
+        token: await sealToken(env, "w1", provider, "made-up-key"),
+        tokenHint: "-key",
+        options: {},
+      });
 
   test("routes a job from a caller deployed before the newest provider was added", async () => {
     const older = (runId: number, inputs: Parameters<typeof relayInputs>[0]) => {
@@ -502,11 +512,26 @@ describe("Router: jobs wait for a full machine", () => {
       outOfCredit: false,
       jobs: [],
     };
+    let readAccount: MockInstance<typeof beam.readAccount>;
     beforeEach(async () => {
-      beam.readBeamAccount.mockReset().mockResolvedValue(account);
+      await connect("beam");
+      readAccount = vi.spyOn(beam, "readAccount").mockResolvedValue(account);
       await env.DB.prepare("update workspace set runner_order = ?1")
         .bind(JSON.stringify({ steps: [{ key: "beam" }, { key: "github" }] }))
         .run();
+    });
+    afterEach(() => readAccount.mockRestore());
+
+    test("still fills the account's room when the step has a running limit of its own", async () => {
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(
+          JSON.stringify({
+            steps: [{ key: "beam", maxRunning: { jobs: 3 } }, { key: "github" }],
+          }),
+        )
+        .run();
+      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
+      expect(sent.filter((job) => job.runner !== null && job.step === "beam")).toHaveLength(2);
     });
 
     test("relays that ask at once share the room Beam has left, from one reading", async () => {
@@ -522,7 +547,7 @@ describe("Router: jobs wait for a full machine", () => {
           },
         ],
       });
-      expect(beam.readBeamAccount).toHaveBeenCalledTimes(1);
+      expect(readAccount).toHaveBeenCalledTimes(1);
       // With nowhere else to go, the job waits in Beam's queue.
       expect(await router.route(hosted(5, []))).toMatchObject({ step: "beam" });
     });
@@ -534,7 +559,7 @@ describe("Router: jobs wait for a full machine", () => {
     });
 
     test("passes jobs on while Beam is paused or out of credit", async () => {
-      beam.readBeamAccount.mockResolvedValue({ ...account, outOfCredit: true });
+      readAccount.mockResolvedValue({ ...account, outOfCredit: true });
       expect(await router.route(hosted(1))).toMatchObject({
         step: "github",
         skipped: [{ key: "beam", reason: "provider_held", held: { reason: "no_credit" } }],
@@ -542,7 +567,7 @@ describe("Router: jobs wait for a full machine", () => {
     });
 
     test("takes every job when Beam can't be read", async () => {
-      beam.readBeamAccount.mockResolvedValue(null);
+      readAccount.mockRejectedValue(new Error("503"));
       const sent = await Promise.all([1, 2, 3, 4].map((id) => router.route(hosted(id))));
       expect(new Set(sent.map(({ runner }) => runner))).toEqual(
         new Set(["beam-8vcpu-ubuntu-2404"]),
