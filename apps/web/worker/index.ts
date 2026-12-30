@@ -24,6 +24,7 @@ import { gateAdmin, isAdminPath, type AccessEnv } from "@relayrunner/access";
 import { isPostHogPath, proxyPostHog } from "@relayrunner/posthog-proxy";
 import { buildFile, isBuildFile } from "./build-files";
 import { evaluatePage } from "./evaluate-meta";
+import { BUILD_HEADER } from "../src/lib/build-header";
 
 interface Env extends AccessEnv {
   API: Fetcher;
@@ -32,6 +33,9 @@ interface Env extends AccessEnv {
   /** Previews have none: each keeps its own address, so its files are never replaced. */
   BUILD_FILES?: R2Bucket;
 }
+
+/** This build's id, which index.html carries too (vite.config.ts). */
+declare const DASHBOARD_BUILD: string;
 
 export default {
   async fetch(request, env) {
@@ -53,7 +57,12 @@ export default {
       pathname.startsWith("/api/") ||
       pathname.startsWith("/.well-known/")
     ) {
-      return env.API.fetch(request);
+      const response = await env.API.fetch(request);
+      // Only browsers send this header. CLIs and machines, with their WebSockets, pass straight through.
+      if (!request.headers.has("sec-fetch-mode")) return response;
+      const answer = new Response(response.body, response);
+      answer.headers.set(BUILD_HEADER, DASHBOARD_BUILD);
+      return answer;
     }
     const page = await evaluatePage(request, env.ASSETS);
     if (page) return page;
