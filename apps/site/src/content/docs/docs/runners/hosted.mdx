@@ -30,7 +30,7 @@ For a job already on a hosted provider, `relayrunner init` writes what the job n
 
 A provider's step always takes a job that names one of its labels. There's no way to see a provider's capacity, so steps below it only run for jobs that don't name one. A common order is your machines, then a hosted provider, then GitHub-hosted.
 
-Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox, Jog and bead for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox and Lizard for personal accounts.
+Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox, Jog and bead for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox, Lizard and Zipline for personal accounts.
 
 ## The providers
 
@@ -63,6 +63,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | Beam        | `beam`       |
 | bead        | `bead`       |
 | Quiet Robot | `quietrobot` |
+| Zipline     | `zipline`    |
 
 Each provider's card shows the list price of its example runner, and its page under [Integrations](/integrations) lists every size with its price.
 
@@ -175,6 +176,10 @@ bead runs Linux x64 in four sizes with 2 GB a vCPU: `bead-small` (2 vCPU), bare 
 <Provider id="quietrobot" />
 
 Quiet Robot runs Linux x64 with Docker, each job on a fresh microVM, billed per second. Eco runners share a CPU: `quietrobot-2cpu` (8 GB of memory), `quietrobot-4cpu` (16 GB) and `quietrobot-8cpu` (16 GB). Performance runners are faster, as `quietrobot-performance-2cpu`, `-4cpu` and `-8cpu`, and `quietrobot-ultra` is the fastest, in one 4 vCPU size. These run Ubuntu 26.04. Add `-full` after `quietrobot`, as in `quietrobot-full-4cpu`, for Ubuntu 24.04 with most of the tools on GitHub's image, which `auto` does. A bare `quietrobot` is the default size you set in Quiet Robot (2 vCPU until changed), so `auto` always asks for a size. New accounts get $1 of usage with no card, one job at a time. With a card, up to 125 jobs run at once. The Router sends one job at a time there until you [connect Quiet Robot](/docs/concepts/runner-order#when-quiet-robot-is-full) with a key that shows your account can run more, and the rest go to the next runner. Organizations and personal accounts, public repos included.
+
+<Provider id="zipline" />
+
+Zipline runs Linux x64 on Ubuntu 24.04 with Docker in nine sizes: `zipline-2vcpu`, then 4, 8, 16, 24, 28, 32, 48 and 64 vCPU, with 4 GB of memory a vCPU. A bare `zipline` is the 2 vCPU size. Add `-ubuntu-2204` or `-ubuntu-2604` after the size for another Ubuntu version. Every size costs the same per vCPU-minute, billed by the millisecond. Each month starts with 12,000 free vCPU-minutes, which are 6,000 minutes on 2 vCPU. Once they're used, new jobs wait until your organization adds a card. Zipline runs organizations' repos only for now. To set it up, sign in to Zipline with GitHub and choose the repositories it may serve.
 
 ## Good to know
 

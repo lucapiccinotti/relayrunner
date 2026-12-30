@@ -67,6 +67,8 @@ const INTROS: Record<IntegrationId, string> = {
   bead: "bead runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your bead organization.",
   quietrobot:
     "Quiet Robot runs each GitHub Actions job in a fresh microVM that's destroyed when the job ends, under your Quiet Robot account.",
+  zipline:
+    "Zipline runs GitHub Actions jobs on Linux machines from 2 to 64 vCPU, with 12,000 free vCPU-minutes a month.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -296,6 +298,26 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Which runners does Quiet Robot have?",
         a: "Linux x64 only. Eco and Performance come in 2, 4 and 8 vCPU, such as quietrobot-4cpu and quietrobot-performance-4cpu, and quietrobot-ultra is 4 vCPU. They run Ubuntu 26.04 with Docker. For Ubuntu 24.04, use a quietrobot-full label, such as quietrobot-full-4cpu. For jobs that start virtual machines, such as the Android emulator, use quietrobot-kvm, which needs a card on file.",
+      },
+    ],
+  },
+  zipline: {
+    priceNote:
+      "One price per vCPU-minute at every size, billed by the millisecond with no minimum.",
+    publicRepos:
+      "Yes, once your organization allows public repositories in its Default runner group. Until then GitHub leaves their jobs queued.",
+    faqs: [
+      {
+        q: "How far do Zipline's free minutes go?",
+        a: "Zipline gives 12,000 free vCPU-minutes a month, which are 6,000 minutes on 2 vCPU, 3,000 on 4 and 1,500 on 8. They need no card. Once they're used, new jobs wait until your organization adds one.",
+      },
+      {
+        q: "Which runners does Zipline have?",
+        a: "Linux x64 only: zipline-2vcpu, then 4, 8, 16, 24, 28, 32, 48 and 64 vCPU, with 4 GB of memory a vCPU. They run Ubuntu 24.04. Add -ubuntu-2204 or -ubuntu-2604 after the size for another version. A bare zipline label is the 2 vCPU size.",
+      },
+      {
+        q: "Can I use Zipline with a personal GitHub account?",
+        a: "Not yet. Zipline's runners only take jobs from organizations' repositories, so the Router sends a personal account's jobs to the next runner in your order.",
       },
     ],
   },
