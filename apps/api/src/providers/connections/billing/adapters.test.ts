@@ -18,6 +18,7 @@ import { jog, jogBalance, parseBalance } from "./jog.ts";
 import { connectStream, envelope, namespace } from "./namespace.ts";
 import { avrea } from "./avrea.ts";
 import { type AdapterContext, ProviderApiError, ProviderAuthError } from "./types.ts";
+import { quietrobot, quietRobotAccount, quietRobotKeyEnds } from "./quietrobot.ts";
 import { runloft, runloftBalance, runloftJobs } from "./runloft.ts";
 import { ubicloud } from "./ubicloud.ts";
 import { warpbuild } from "./warpbuild.ts";
@@ -712,6 +713,55 @@ describe("Runloft", () => {
     const jobs = await runloftJobs(ctx(fetcher, account));
     expect(jobs.map(({ unread }) => unread)).toEqual([true, false, false]);
     expect(jobs[0]).toMatchObject({ owner: "Acme", runId: 9002, label: "runloft-ubuntu-24.04" });
+  });
+});
+
+describe("Quiet Robot", () => {
+  const usage = (limits: unknown, id = "payg") =>
+    json({ organization: { id: "o1", name: "Acme" }, plan: { id, name: id }, limits });
+  const credit = (status: string, ready = true) => json({ credit: { ready, status } });
+
+  test("verify names the organization and whether it has the limits of an account without a card", async () => {
+    const { fetcher, calls } = fakeFetch([
+      usage({ concurrent: 1, usd: 1 }, "free"),
+      credit("none"),
+    ]);
+    expect(await quietrobot.verify(ctx(fetcher))).toEqual({ accountName: "Acme", plan: "free" });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://api.quietrobot.ai/api/v1/usage",
+      "https://api.quietrobot.ai/api/v1/github-runners/setup",
+    ]);
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok_secret");
+    const paid = fakeFetch([usage(null), credit("card")]);
+    expect(await quietRobotAccount(ctx(paid.fetcher))).toEqual({
+      name: "Acme",
+      plan: "payg",
+      limit: null,
+      creditReady: true,
+    });
+    // One job, unless Quiet Robot says there's a card or credit.
+    const silent = fakeFetch([usage(null), json({})]);
+    expect(await quietRobotAccount(ctx(silent.fetcher))).toMatchObject({ plan: "free", limit: 1 });
+    // Pay as you go keeps Free's limits until a card is added.
+    const cardless = fakeFetch([usage(null), credit("none", false)]);
+    expect(await quietRobotAccount(ctx(cardless.fetcher))).toMatchObject({
+      plan: "free",
+      limit: 1,
+      creditReady: false,
+    });
+  });
+
+  test("a refused key is a ProviderAuthError, and a sync stores nothing", async () => {
+    const { fetcher } = fakeFetch([json({ error: { code: "unauthorized" } }, 401), credit("card")]);
+    await expect(quietrobot.verify(ctx(fetcher))).rejects.toBeInstanceOf(ProviderAuthError);
+    expect(await quietrobot.usage(ctx(fetch), window)).toEqual({ jobs: [], days: [] });
+  });
+
+  test("only a key on an account without a card ends by itself", () => {
+    const saved = new Date("2026-12-29T12:00:00Z");
+    expect(quietRobotKeyEnds("free", saved)).toEqual(new Date("2027-01-05T12:00:00Z"));
+    expect(quietRobotKeyEnds("pro", saved)).toBeNull();
+    expect(quietRobotKeyEnds(null, saved)).toBeNull();
   });
 });
 

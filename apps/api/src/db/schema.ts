@@ -2587,6 +2587,7 @@ export const providerConnection = sqliteTable(
     failure: text("failure"),
     error: text("error"),
     failedAt: integer("failed_at", { mode: "timestamp_ms" }),
+    // `createdAt` is when the token was saved: replacing the token sets it again.
     ...timestamps,
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.provider] })],

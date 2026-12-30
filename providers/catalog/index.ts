@@ -232,6 +232,7 @@ export const BILLING_IDS = [
   "jog",
   "beam",
   "bead",
+  "quietrobot",
 ] as const satisfies readonly CatalogId[];
 export type BillingId = (typeof BILLING_IDS)[number];
 

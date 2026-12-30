@@ -15,5 +15,12 @@
   "routing": {
     "labelPrefixes": ["quietrobot-"],
     "appSlug": "^quiet-robot-runners$"
+  },
+  "billing": {
+    "token": "API key",
+    "tokenUrl": "https://www.quietrobot.ai/app/dashboard",
+    "tokenHelp": "In Quiet Robot's dashboard, open API keys, create a Read-only key and paste it. It starts with `qr_live_`. Without a card on Quiet Robot, a key lasts 7 days at most.",
+    "reads": "Your Quiet Robot organization and plan.",
+    "limitsOnly": true
   }
 }
