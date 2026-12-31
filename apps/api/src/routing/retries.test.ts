@@ -15,7 +15,7 @@ import {
   retryOf,
   type FailedJob,
 } from "./retries.ts";
-import { STRANDED_MESSAGES } from "./stranded-jobs.ts";
+import { strandedMessage } from "./stranded-jobs.ts";
 import * as testing from "../testing.ts";
 
 vi.mock("../github/github-app.ts", async (original) => ({
@@ -405,15 +405,30 @@ describe("retryFailedRun", () => {
   test("retries a job that ended because no machine could take it", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });
-    stubGithub({ annotations: [STRANDED_MESSAGES.no_machine] });
+    stubGithub({ annotations: [strandedMessage("no_machine")] });
     await retryFailedRun(env, completed(ws, runId));
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });
 
+  test.each([
+    { reason: "no_machine", runner: "other" },
+    { reason: "not_started", runner: "other" },
+    { reason: "orphaned", runner: "same" },
+  ] as const)(
+    "a job ended as $reason goes to $runner, though retries go to the same runner",
+    async ({ reason, runner }) => {
+      const ws = await setup({ enabled: true, runner: "same", max: 1 });
+      const runId = await failedRun(ws, { ranSteps: true });
+      stubGithub({ annotations: [strandedMessage(reason, true)] });
+      await retryFailedRun(env, completed(ws, runId));
+      expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", runner });
+    },
+  );
+
   test("retries a re-run that ended because it couldn't be routed again, so the relay picks anew", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });
-    stubGithub({ annotations: [STRANDED_MESSAGES.not_routable] });
+    stubGithub({ annotations: [strandedMessage("not_routable")] });
     await retryFailedRun(env, completed(ws, runId));
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });
@@ -421,7 +436,7 @@ describe("retryFailedRun", () => {
   test("retries a job the sweep ended as orphaned, so the relay picks anew", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });
-    stubGithub({ annotations: [STRANDED_MESSAGES.orphaned] });
+    stubGithub({ annotations: [strandedMessage("orphaned")] });
     await retryFailedRun(env, completed(ws, runId));
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });
@@ -429,7 +444,7 @@ describe("retryFailedRun", () => {
   test("retries a job that shared its relay, since the relay may pick a hosted runner", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });
-    stubGithub({ annotations: [STRANDED_MESSAGES.shared_relay] });
+    stubGithub({ annotations: [strandedMessage("shared_relay")] });
     await retryFailedRun(env, completed(ws, runId));
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });

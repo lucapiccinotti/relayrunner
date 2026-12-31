@@ -159,7 +159,6 @@ import {
   SEEN_TTL_MS,
   seenId,
   missId,
-  takeoverName,
   type RepoMiss,
 } from "../routing/provider-takeover.ts";
 import {
@@ -1254,8 +1253,9 @@ export class Router extends AppObject {
 
   // Ends a queued job no machine can take, with the reason, so its run finishes (StrandedJob logs
   // how it went).
-  private endWaiting({ id, jobId, job }: WaitingJob, reason: StrandedReason) {
-    return this.end({ id, jobId, installationId: job.installationId, repo: job.repo }, reason);
+  private endWaiting({ id, jobId, job, avoid }: WaitingJob, reason: StrandedReason) {
+    const { installationId, repo } = job;
+    return this.end({ id, jobId, installationId, repo, machineId: avoid }, reason);
   }
 
   // `routingLabel`: the added runner's label the job is queued on, when it isn't the route's own.
@@ -1266,7 +1266,10 @@ export class Router extends AppObject {
       installationId,
       repo,
       routingLabel,
-    }: Pick<Route, "id" | "jobId" | "installationId" | "repo" | "routingLabel">,
+      machineId,
+    }: Pick<Route, "id" | "jobId" | "installationId" | "repo" | "routingLabel"> & {
+      machineId?: string;
+    },
     reason: StrandedReason,
     tries = 1,
   ) {
@@ -1277,6 +1280,7 @@ export class Router extends AppObject {
       repo,
       reason,
       ...(routingLabel && { label: routingLabel }),
+      ...(machineId && { machineId }),
     });
   }
 
@@ -1405,9 +1409,6 @@ export class Router extends AppObject {
       reason,
       tries: next.tries,
     });
-    // First, so a job that ends always has its re-run on the way. It re-runs nothing unless
-    // StrandedJob ended the job.
-    if (reason === "not_started") await this.moveOff(workspaceId, route, now);
     await this.end(route, reason, next.tries);
   }
 
@@ -1430,27 +1431,6 @@ export class Router extends AppObject {
     if (sharesLabel || (await othersQueuedOn(db, installationId, label, route.jobId!, now)))
       return false;
     return (await missedRelay(db, repositoryId, runId, runAttempt, label)) !== null;
-  }
-
-  // Re-runs the job's relay once its run finishes, if StrandedJob ended the job.
-  private async moveOff(workspaceId: string, route: StoredRoute, now: number) {
-    const jobId = route.jobId!;
-    const named = await jobName(createDb(this.env.DB), jobId);
-    await this.env.PROVIDER_TAKEOVER.getByName(takeoverName(jobId)).start({
-      jobId,
-      jobName: named?.name ?? "",
-      workflow: named?.workflow ?? null,
-      installationId: route.installationId,
-      workspaceId,
-      repo: route.repo,
-      repositoryId: route.repositoryId,
-      runId: route.runId,
-      runAttempt: route.unstarted!.runAttempt,
-      key: "machine",
-      label: route.routingLabel!,
-      queuedAt: now,
-      moved: { routeId: route.id, machineId: route.machineId, machineName: route.machineName },
-    });
   }
 
   // Whether GitHub lists an added runner as offline, or no longer lists it. Null when GitHub can't

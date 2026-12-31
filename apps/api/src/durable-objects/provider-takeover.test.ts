@@ -183,6 +183,32 @@ describe("ProviderTakeover", () => {
     }
   });
 
+  test("leaves a run that was cancelled after its job was ended", async () => {
+    const actual = await vi.importActual<typeof import("../github/actions-api.ts")>(
+      "../github/actions-api.ts",
+    );
+    github.runAttemptStatus.mockImplementation(actual.runAttemptStatus);
+    const fetched = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () =>
+        Response.json({ status: "completed", conclusion: "cancelled" }),
+      );
+    try {
+      await takeover.start({
+        ...work,
+        key: "machine",
+        moved: { reason: "no_machine", machineId: null },
+      });
+      await state.ctx.storage.deleteAlarm();
+      await takeover.alarm();
+      expect(fetched).toHaveBeenCalledOnce();
+      expect(state.alarm()).toBeNull();
+      expect(github.rerunJob).not.toHaveBeenCalled();
+    } finally {
+      fetched.mockRestore();
+    }
+  });
+
   const addRelay = async (conclusion: string, runner: string | null) => {
     const now = Date.now();
     await env.DB.prepare("update workflow_job set conclusion = 'success' where id = 41").run();
@@ -614,36 +640,43 @@ describe("ProviderTakeover", () => {
     expect(await takeover.start(mistaken)).toBe(false);
   });
 
-  test("a job moved off an added runner has its relay re-run, once it ended for that", async () => {
-    const moved = {
-      ...work,
-      key: "machine" as const,
-      moved: { routeId: "abcdefabcdef", machineId: "gh1", machineName: "mini" },
-    };
-    expect(await takeover.start(moved)).toBe(true);
-    expect(state.data.get("phase")).toBe("rerun");
-    github.runAttemptStatus.mockResolvedValue("completed");
-    // The runner took it after all: nothing to re-run.
-    github.workflowJobRunner.mockResolvedValue({ status: "completed", runnerName: "mini" });
-    await takeover.alarm();
-    expect(github.rerunJob).not.toHaveBeenCalled();
+  test.each([
+    { reason: "not_started" as const, reruns: "other" },
+    // The machine didn't fail it, so the pick keeps the order it had.
+    { reason: "orphaned" as const, reruns: "any" },
+  ])(
+    "a job ended as $reason has its relay re-run on $reruns runner",
+    async ({ reason, reruns }) => {
+      const moved = {
+        ...work,
+        key: "machine" as const,
+        moved: { reason, machineId: "gh1" },
+      };
+      expect(await takeover.start(moved)).toBe(true);
+      expect(state.data.get("phase")).toBe("rerun");
+      github.runAttemptStatus.mockResolvedValue("completed");
+      // The runner took it after all: nothing to re-run.
+      github.workflowJobRunner.mockResolvedValue({ status: "completed", runnerName: "mini" });
+      await takeover.alarm();
+      expect(github.rerunJob).not.toHaveBeenCalled();
 
-    await state.ctx.storage.put("relay", 41);
-    github.workflowJobRunner.mockResolvedValue({
-      status: "completed",
-      runnerName: "relayrunner-end-abcdefabcdef-lq1z8k3a",
-    });
-    github.rerunJob.mockResolvedValue(null);
-    await takeover.alarm();
-    expect(github.rerunJob).toHaveBeenCalledWith("ghs_test", "acme/app", 41);
-    expect(await env.DB.prepare("select * from job_retry").first()).toMatchObject({
-      kind: "runner_start",
-      runner: "other",
-      failed_step: "machine",
-      failed_machine_id: "gh1",
-      status: "requested",
-    });
-  });
+      await state.ctx.storage.put("relay", 41);
+      github.workflowJobRunner.mockResolvedValue({
+        status: "completed",
+        runnerName: "relayrunner-end-abcdefabcdef-lq1z8k3a",
+      });
+      github.rerunJob.mockResolvedValue(null);
+      await takeover.alarm();
+      expect(github.rerunJob).toHaveBeenCalledWith("ghs_test", "acme/app", 41);
+      expect(await env.DB.prepare("select * from job_retry").first()).toMatchObject({
+        kind: "runner_start",
+        runner: reruns,
+        failed_step: "machine",
+        failed_machine_id: "gh1",
+        status: "requested",
+      });
+    },
+  );
 
   describe("two stuck jobs whose takeovers end each other's job", () => {
     const swap = async () => {

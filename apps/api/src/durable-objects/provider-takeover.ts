@@ -25,6 +25,7 @@ import { installationRunnerScope } from "../github/installations.ts";
 import {
   isOtherTakeoverRunner,
   isTakeoverRunner,
+  sameJobName,
   takeoverJobId,
   takeoverRunnerName,
 } from "../routing/labels.ts";
@@ -44,7 +45,7 @@ import {
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import { missedRelay, relayJob, rerunEarlierJob, retryOf } from "../routing/retries.ts";
-import { strandedRunnerName } from "../routing/stranded-jobs.ts";
+import { isStrandedRunner, runnerAtFault, type StrandedReason } from "../routing/stranded-jobs.ts";
 import { jobContext } from "../routing/routing.ts";
 import {
   type ClaimedJob,
@@ -83,9 +84,9 @@ export interface TakeoverWork {
   // Another takeover's runner ended this job by mistake, and it has no takeover of its own (its
   // job names the provider's label itself, with no relay): once its run finishes, it's re-run.
   mistaken?: true;
-  // The Router is ending this job because the runner added from GitHub it was sent to didn't start
-  // it (Router.checkAdded): once its run finishes, its relay is re-run if StrandedJob ended the job.
-  moved?: { routeId: string; machineId: string; machineName: string };
+  // A StrandedJob is ending this job, which no runner took: once its run finishes, its relay is
+  // re-run if it did. `machineId`: the machine that didn't start it, when one had it.
+  moved?: { reason: StrandedReason; machineId: string | null };
 }
 
 type Phase = "takeover" | "rerun";
@@ -277,6 +278,8 @@ export class ProviderTakeover extends AppObject {
     const status = await runAttemptStatus(token, work.repo, work.runId, work.runAttempt);
     // The run was deleted, so there's nothing left to re-run.
     if (status === null) return "gone";
+    // Nobody wants the run any more. Re-running one that a newer run cancelled could cancel that one.
+    if (status === "cancelled") return "cancelled";
     if (status !== "completed") {
       const since = (await this.ctx.storage.get<number>("endedAt")) ?? work.queuedAt;
       if (Date.now() - since > RERUN_GIVE_UP_MS) return "gave_up";
@@ -286,7 +289,7 @@ export class ProviderTakeover extends AppObject {
     if (work.moved) {
       // The runner may have started the job after all.
       const job = await workflowJobRunner(token, work.repo, work.jobId);
-      if (!job?.runnerName?.startsWith(strandedRunnerName(work.moved.routeId))) return "not_moved";
+      if (!job?.runnerName || !isStrandedRunner(job.runnerName)) return "not_moved";
     }
     const endedIn = await this.ctx.storage.get<number>("endedIn");
     let listed: AttemptJob[] | undefined;
@@ -306,6 +309,7 @@ export class ProviderTakeover extends AppObject {
         return "already_rerun";
     }
     const kind = work.moved ? "runner_start" : "provider_missed";
+    const runner = work.moved && !runnerAtFault(work.moved.reason) ? "any" : "other";
     const db = createDb(this.env.DB);
     const kept = await this.ctx.storage.get<number>("relay");
     const relay = kept
@@ -347,7 +351,7 @@ export class ProviderTakeover extends AppObject {
       jobId: work.jobId,
       relayJobId: relay.id,
       kind,
-      runner: "other",
+      runner,
       failedStep: work.key,
       failedMachineId: work.moved?.machineId ?? null,
       triggeredById: triggeredBy?.id ?? null,
@@ -405,8 +409,8 @@ export class ProviderTakeover extends AppObject {
         workflow: work.workflow,
         job: work.jobName,
         kind,
-        runner: "other",
-        failedOn: work.moved?.machineName ?? work.label,
+        runner,
+        failedOn: work.moved ? null : work.label,
       },
     });
     return "rerun";
@@ -571,10 +575,6 @@ function isJob(job: ClaimedJob, work: TakeoverWork) {
   if (!context) return true;
   return context.runId === work.runId && sameJobName(job.message.jobDisplayName, work.jobName);
 }
-
-// A called workflow's job is offered under its caller's name ("build / test").
-const sameJobName = (offered: string, name: string) =>
-  offered === name || offered.endsWith(` / ${name}`) || name.endsWith(` / ${offered}`);
 
 // GitHub can list a job a moment before it names the runner that took it.
 const MISTAKEN_LOOKUP_TRIES = 3;
