@@ -44,7 +44,15 @@ import {
   takeoverName,
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
-import { missedRelay, relayJob, rerunEarlierJob, retryOf } from "../routing/retries.ts";
+import {
+  type EarlierJob,
+  missedRelay,
+  relayJob,
+  rerunEarlierJob,
+  retryOf,
+  type Sender,
+  senderOf,
+} from "../routing/retries.ts";
 import { isStrandedRunner, runnerAtFault, type StrandedReason } from "../routing/stranded-jobs.ts";
 import { jobContext } from "../routing/routing.ts";
 import {
@@ -85,8 +93,9 @@ export interface TakeoverWork {
   // job names the provider's label itself, with no relay): once its run finishes, it's re-run.
   mistaken?: true;
   // A StrandedJob is ending this job, which no runner took: once its run finishes, its relay is
-  // re-run if it did. `machineId`: the machine that didn't start it, when one had it.
-  moved?: { reason: StrandedReason; machineId: string | null };
+  // re-run if it did. `machineId`: the machine that didn't start it, when one had it. `relayId`: the
+  // relay, which only the claimed job's own message may tell (senderOf).
+  moved?: { reason: StrandedReason; machineId: string | null; relayId?: number };
 }
 
 type Phase = "takeover" | "rerun";
@@ -213,8 +222,8 @@ export class ProviderTakeover extends AppObject {
     }
     if (work.failed) {
       const relay = await relayToRerun(this.env, work);
-      const ended = await endJob(this.env, token, work, false, relay !== null);
-      return ended === "ended" ? this.toRerun(work, relay) : ended;
+      const ended = await endJob(this.env, token, work, false, relay);
+      return typeof ended === "string" ? ended : this.toRerun(work, ended.relay);
     }
     // Only hosted providers get here: a sandbox provider's job is only taken over once it failed.
     const key = work.key as HostedProviderId;
@@ -239,7 +248,7 @@ export class ProviderTakeover extends AppObject {
       await this.ctx.storage.setAlarm(Date.now() + SLOW_START_MS);
       return "in_line";
     }
-    const ended = await endJob(this.env, token, work, slow, relay !== null);
+    const ended = await endJob(this.env, token, work, slow, relay);
     if (ended === "took_other") {
       // GitHub offered the runner a job that queued since, not this one, and that job is re-run
       // once its run finishes (watchMistaken). Try again, a few times at most. A provider that can
@@ -251,9 +260,11 @@ export class ProviderTakeover extends AppObject {
       await this.ctx.storage.setAlarm(Date.now() + (slow ? SLOW_START_MS : SLOW_CHECK_MS));
       return "took_other";
     }
-    if (ended !== "ended") return ended;
+    if (typeof ended === "string") return ended;
+    // Kept first: if the Router can't be told, the alarm tries again without the job's message.
+    if (ended.relay) await this.ctx.storage.put("relay", ended.relay.id);
     await router.providerMissed(key, work.repositoryId, slow, work.queuedAt);
-    return this.toRerun(work, relay);
+    return this.toRerun(work, ended.relay);
   }
 
   // `relay`: the relay the ended job's message said would be re-run (null: none), kept so the
@@ -311,7 +322,7 @@ export class ProviderTakeover extends AppObject {
     const kind = work.moved ? "runner_start" : "provider_missed";
     const runner = work.moved && !runnerAtFault(work.moved.reason) ? "any" : "other";
     const db = createDb(this.env.DB);
-    const kept = await this.ctx.storage.get<number>("relay");
+    const kept = (await this.ctx.storage.get<number>("relay")) ?? work.moved?.relayId;
     const relay = kept
       ? await relayJob(db, kept)
       : work.mistaken
@@ -504,13 +515,27 @@ const isDown = (error: string) => /^5\d\d:/.test(error);
 // claimed job back, so that one is failed too, saying so, and is re-run once its run finishes.
 // The relay to re-run once the job is ended: the run's relays answered before it queued, so this
 // is known now.
-const relayToRerun = (env: Env, work: TakeoverWork) =>
+const relayToRerun = (env: Env, work: TakeoverWork, sender?: Sender) =>
   work.runAttempt < MAX_TAKEOVER_ATTEMPT
-    ? missedRelay(createDb(env.DB), work.repositoryId, work.runId, work.runAttempt, work.label)
+    ? missedRelay(
+        createDb(env.DB),
+        work.repositoryId,
+        work.runId,
+        work.runAttempt,
+        work.label,
+        sender,
+      )
     : Promise.resolve(null);
 
-// `rerun`: the relay will be re-run, so the job's message says so.
-async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean, rerun: boolean) {
+// `known`: the relay to re-run, or null when it can't be told until the job is claimed. Answers with
+// the one the job's message says is re-run.
+async function endJob(
+  env: Env,
+  token: string,
+  work: TakeoverWork,
+  slow: boolean,
+  known: EarlierJob | null,
+): Promise<"no_job" | "took_other" | { relay: EarlierJob | null }> {
   const db = createDb(env.DB);
   const [{ jit, scope }, version] = await Promise.all([
     mintRepoFirst(
@@ -550,11 +575,24 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
       );
       return "took_other";
     }
+    const sender = senderOf(job.message.contextData, work.jobName, work.label);
+    // The job is claimed, so it has to end even when its relay can't be read.
+    const relay =
+      known ??
+      (await relayToRerun(env, work, sender).catch((error) => {
+        log.warn("takeover.relay_unread", "relay of a claimed job not read", {
+          jobId: work.jobId,
+          runId: work.runId,
+          error,
+        });
+        return null;
+      }));
+    const rerun = relay !== null;
     const error = work.failed
       ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed, rerun)
       : takeoverMessage(work.key as HostedProviderId, slow, rerun);
     await client.complete(job, "failed", { error });
-    return "ended";
+    return { relay };
   } finally {
     await client.closeSession().catch((error) => logCleanup("close session", work, error));
     // A runner left registered could take a job nobody answers, so try twice.

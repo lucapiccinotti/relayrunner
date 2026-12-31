@@ -23,7 +23,7 @@ import {
   takenJob,
 } from "../routing/stranded-jobs.ts";
 import { MAX_TAKEOVER_ATTEMPT, takeoverName } from "../routing/provider-takeover.ts";
-import { missedRelay } from "../routing/retries.ts";
+import { missedRelay, senderOf } from "../routing/retries.ts";
 import { jobContext } from "../routing/routing.ts";
 import { traced } from "../tracing.ts";
 import { log } from "../log.ts";
@@ -178,7 +178,10 @@ async function rerunRelay(
     workspaceIdForInstallation(db, work.installationId),
   ]);
   if (!job || !workspaceId || job.runAttempt >= MAX_TAKEOVER_ATTEMPT) return false;
-  if (!(await missedRelay(db, job.repositoryId, job.runId, job.runAttempt, label))) return false;
+  const sender = senderOf(message.contextData, job.name, label);
+  const { repositoryId, runId, runAttempt } = job;
+  const relay = await missedRelay(db, repositoryId, runId, runAttempt, label, sender);
+  if (!relay) return false;
   await env.PROVIDER_TAKEOVER.getByName(takeoverName(job.id)).start({
     jobId: job.id,
     jobName: job.name,
@@ -192,7 +195,7 @@ async function rerunRelay(
     key: "machine",
     label,
     queuedAt: Date.now(),
-    moved: { reason, machineId: work.machineId ?? null },
+    moved: { reason, machineId: work.machineId ?? null, relayId: relay.id },
   });
   return true;
 }

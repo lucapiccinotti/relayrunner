@@ -215,7 +215,7 @@ describe("StrandedJob", () => {
             runId: 9,
             key: "machine",
             label: `rr-${work.routeId}`,
-            moved: { reason, machineId: "m1" },
+            moved: { reason, machineId: "m1", relayId: 41 },
           }),
         );
         expect(error()).toBe(strandedMessage(reason, true));
@@ -242,6 +242,30 @@ describe("StrandedJob", () => {
       await run();
       expect(startTakeover).not.toHaveBeenCalled();
       expect(error()).toBe(strandedMessage("orphaned"));
+    });
+
+    test("goes by the relay the job needs when two sent jobs to the label", async () => {
+      await store({ relays: 2 });
+      await env.DB.prepare(
+        "insert into route_decision_relay (decision_id, job) select id, case id when (select max(id) from route_decision where run_id = 9) then 'relay-2' else 'relay' end from route_decision",
+      ).run();
+      const label = `rr-${work.routeId}`;
+      const outputs = { t: 2, d: [{ k: "runner", v: label }] };
+      const message = offered(9, "build");
+      runner.message = {
+        ...message,
+        contextData: {
+          ...message.contextData,
+          needs: { t: 2, d: [{ k: "relay-2", v: { t: 2, d: [{ k: "outputs", v: outputs }] } }] },
+        },
+      };
+      await stranded.start(work);
+      await run();
+      expect(startTakeover).toHaveBeenCalledExactlyOnceWith(
+        "takeover:42",
+        expect.objectContaining({ moved: expect.objectContaining({ relayId: 45 }) }),
+      );
+      expect(error()).toBe(strandedMessage("orphaned", true));
     });
 
     test("re-runs nothing for a job that names the label itself, beside a relay that sent another job elsewhere", async () => {
