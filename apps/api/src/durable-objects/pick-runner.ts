@@ -59,9 +59,11 @@ import {
   type CheckResult,
   jobSteps,
   nativeFreeCheck,
+  nativeJob,
   nativeVerdict,
 } from "../checks/native-checks.ts";
 import { recordRepoCheck } from "../checks/free-checks.ts";
+import { recordNativeCheckJob } from "../routing/native-check-jobs.ts";
 import { annotate, traced } from "../tracing.ts";
 import { dashboardUrl } from "../email.ts";
 import {
@@ -315,6 +317,8 @@ export class PickRunner extends AppObject {
     let scope: RunnerScope | undefined;
     let runnerId: number | undefined;
     let client: RunnerClient | undefined;
+    // The note that the claimed job is a native check, while it saves.
+    let noted: Promise<void> | undefined;
     let stage: PickStage = "token";
     // Set when GitHub answered the pick with its rate limit: every call is refused until it resets.
     let rateLimitWait: number | null = null;
@@ -409,6 +413,10 @@ export class PickRunner extends AppObject {
         const claimedId = claimedJobId(job.message.contextData);
         claimed = claimedId === null ? "unknown" : claimedId === work.jobId ? "own" : "other";
         const startedAt = new Date();
+        // While the check runs, so it's known by the time the run finishes or another of its jobs
+        // gets stuck.
+        if (claimedId !== null && nativeJob(job.message.steps))
+          noted = recordNativeCheckJob(createDb(this.env.DB), claimedId);
         let lintLog: Record<string, unknown> | undefined;
         // What each step logged, for the job's step logs.
         let stepLines: string[] = [];
@@ -603,6 +611,8 @@ export class PickRunner extends AppObject {
         ...(error instanceof CompletionError && !error.jobGone ? { unanswered: true } : {}),
       };
     } finally {
+      // Also when GitHub never confirmed the check's answer: it's still a check.
+      await noted;
       await client?.closeSession().catch((error) => logCleanupError("close session", work, error));
       // A runner left registered shows as idle on GitHub, and GitHub can hand it a job nobody will
       // take. Try twice; the sweep removes any that are still left.

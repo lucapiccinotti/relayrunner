@@ -162,6 +162,7 @@ const API_EVENTS = [
   "pick.handoff_retrying",
   "pick.matrix_unchecked",
   "pick.matrix_unstarted",
+  "pick.native_check_not_recorded",
   "pick.not_recorded",
   "pick.pinned_job",
   "provider.account_busy",

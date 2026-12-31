@@ -32,11 +32,11 @@ const dictionary = (values: Record<string, string>) => ({
   t: 2,
   d: Object.entries(values).map(([k, v]) => ({ k, v })),
 });
-const message = (jobId: number) => ({
+const message = (jobId: number, steps: unknown[]) => ({
   jobId: "job-1",
   jobDisplayName: "relay-test / RelayRunner",
   plan: { planId: "plan-1" },
-  steps: [],
+  steps,
   contextData: {
     github: dictionary({
       repository: "acme/app",
@@ -76,6 +76,7 @@ describe("a claimed relay's answer", () => {
   let completions: string[];
   let claimedAt: number;
   let claimedJob: number;
+  let steps: unknown[];
   // How GitHub answers the nth completion (from 0), or throws.
   let respond: (n: number) => Response | Promise<Response>;
   const accept = () => {
@@ -101,6 +102,7 @@ describe("a claimed relay's answer", () => {
     job = { status: "queued", conclusion: null };
     completions = [];
     claimedJob = work.jobId;
+    steps = [];
     respond = accept;
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
       const { pathname } = new URL(url);
@@ -114,7 +116,7 @@ describe("a claimed relay's answer", () => {
       if (pathname.endsWith("/acquirejob")) {
         claimedAt = Date.now();
         job = { status: "in_progress", conclusion: null };
-        return Response.json(message(claimedJob));
+        return Response.json(message(claimedJob, steps));
       }
       if (pathname.endsWith("/completejob")) {
         completions.push(String(init.body));
@@ -252,6 +254,44 @@ describe("a claimed relay's answer", () => {
     // Another runner couldn't get the job, so none is started.
     expect(state.data.get("work")).toBeUndefined();
     expect(github.mint).toHaveBeenCalledTimes(1);
+  });
+
+  describe("for a native check", () => {
+    const noted = async () =>
+      (await env.DB.prepare("select job_id from native_check_job").all()).results;
+    beforeEach(() => {
+      steps = [
+        {
+          type: "action",
+          reference: { type: "repository", name: "relayrunner/actions", path: "checks/pr-title" },
+        },
+      ];
+    });
+
+    test("is sent again after a 503, with the job noted as a check", async () => {
+      respond = (n) => (n === 0 ? new Response("unavailable", { status: 503 }) : accept());
+      await run();
+      expect(completions).toHaveLength(2);
+      expect(completions[1]).toBe(completions[0]);
+      expect(finished()).toMatchObject({ result: "check_failed", claimed: "own", next: "done" });
+      expect(await noted()).toEqual([{ job_id: 42 }]);
+      expect(await decisions()).toEqual([]);
+    });
+
+    test("leaves the job noted as a check when GitHub never confirms it", async () => {
+      respond = () => new Response("bad request", { status: 400 });
+      await run();
+      expect(finished()).toMatchObject({ result: "error", unanswered: true });
+      expect(await noted()).toEqual([{ job_id: 42 }]);
+    });
+
+    test("isn't mistaken for a relay's, which has no decision when it's never confirmed", async () => {
+      steps = [];
+      respond = () => new Response("bad request", { status: 400 });
+      await run();
+      expect(await decisions()).toEqual([]);
+      expect(await noted()).toEqual([]);
+    });
   });
 
   test("still starts a runner for its own job when the one it claimed can't be answered", async () => {

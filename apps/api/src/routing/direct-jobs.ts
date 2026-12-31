@@ -7,6 +7,7 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 import { isTakeoverRunner } from "./labels.ts";
+import { nativeCheckJobs } from "./native-check-jobs.ts";
 import { takeoverName } from "./provider-takeover.ts";
 
 const table = schema.workflowJob;
@@ -26,28 +27,35 @@ interface QueuedJob {
  * job once the jobs it needs are done, so none did when it queued before any relay of the run started.
  * A re-run gives a job a new id and a later time, so its first attempt's time counts, and so does what
  * the takeover that claimed an earlier attempt read in its message. False when that can't be told.
+ * A native check isn't a relay, so when it started doesn't count.
  *
- * Database cost: one read of the run's relays and of the attempts with the job's name.
+ * Database cost: one read of the run's relays and of the attempts with the job's name, and one of its
+ * native checks.
  */
 export async function namedLabelItself(env: Env, job: QueuedJob): Promise<boolean> {
-  const rows = await createDb(env.DB)
-    .select({
-      id: table.id,
-      kind: table.kind,
-      runAttempt: table.runAttempt,
-      runnerName: table.runnerName,
-      createdAt: table.githubCreatedAt,
-      startedAt: table.startedAt,
-    })
-    .from(table)
-    .where(
-      and(
-        eq(table.repositoryId, job.repositoryId),
-        eq(table.runId, job.runId),
-        lte(table.runAttempt, job.runAttempt),
-        or(eq(table.kind, "pick"), eq(table.name, job.jobName)),
+  const db = createDb(env.DB);
+  const [rows, checks] = await Promise.all([
+    db
+      .select({
+        id: table.id,
+        kind: table.kind,
+        runAttempt: table.runAttempt,
+        runnerName: table.runnerName,
+        createdAt: table.githubCreatedAt,
+        startedAt: table.startedAt,
+      })
+      .from(table)
+      .where(
+        and(
+          eq(table.repositoryId, job.repositoryId),
+          eq(table.runId, job.runId),
+          lte(table.runAttempt, job.runAttempt),
+          or(eq(table.kind, "pick"), eq(table.name, job.jobName)),
+        ),
       ),
-    );
+    nativeCheckJobs(db, job.repositoryId, job.runId),
+  ]);
+  const checkIds = new Set(checks.map((check) => check.id));
   const earlier = rows
     .filter((row) => row.kind === "job" && row.runAttempt < job.runAttempt)
     .sort((a, b) => a.runAttempt - b.runAttempt);
@@ -56,7 +64,9 @@ export async function namedLabelItself(env: Env, job: QueuedJob): Promise<boolea
   const [first] = earlier;
   const queuedAt = first ? first.createdAt.getTime() : job.queuedAt;
   const attempt = first?.runAttempt ?? job.runAttempt;
-  const relays = rows.filter((row) => row.kind === "pick" && row.runAttempt <= attempt);
+  const relays = rows.filter(
+    (row) => row.kind === "pick" && row.runAttempt <= attempt && !checkIds.has(row.id),
+  );
   if (
     relays.length > 0 &&
     relays.every((relay) => queuedAt < (relay.startedAt ?? relay.createdAt).getTime())
