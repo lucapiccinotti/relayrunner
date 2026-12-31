@@ -2,6 +2,7 @@
 // only GitHub's side is faked.
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
+import { processWebhook } from "../ingest/webhook-queue.ts";
 import { testJitConfig } from "../routing/testing-jit.ts";
 import { createTestEnv } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
@@ -24,6 +25,7 @@ vi.mock("../routing/repo-runner.ts", async (importOriginal) => ({
 }));
 
 const { PickRunner } = await import("./pick-runner.ts");
+const { ProviderTakeover } = await import("./provider-takeover.ts");
 
 const work = { jobId: 42, installationId: 7, repo: "acme/app", workspaceId: "w1" };
 const dictionary = (values: Record<string, string>) => ({
@@ -70,12 +72,12 @@ describe("a claimed relay's answer", () => {
   let state: ReturnType<typeof memoryState>;
   let pick: InstanceType<typeof PickRunner>;
   // The job as GitHub has it, and the bodies of the completions sent to it.
-  let job: { status: string; conclusion: string | null };
+  let job: { status: string; conclusion: string | null; completed_at?: string };
   let completions: string[];
   let claimedAt: number;
   let claimedJob: number;
   // How GitHub answers the nth completion (from 0), or throws.
-  let respond: (n: number) => Response;
+  let respond: (n: number) => Response | Promise<Response>;
   const accept = () => {
     job = { status: "completed", conclusion: "success" };
     return new Response(null, { status: 204 });
@@ -258,5 +260,141 @@ describe("a claimed relay's answer", () => {
     await run();
     expect(finished()).toMatchObject({ level: "error", claimed: "other", next: "rearm" });
     expect(state.data.get("work")).toEqual(work);
+  });
+
+  // The routed job queues as soon as GitHub takes the answer, before its decision is saved, so the
+  // pick runner's handoff (src/routing/pick-handoff.ts) has to watch it.
+  describe("sending a job to a hosted provider", () => {
+    const LABEL = "groundbox-2vcpu";
+    const BUILD = 50;
+    const SIBLING = 51;
+    const hosted = { run_id: 9001, pick_job_id: "job-1", runner: LABEL };
+    let takeovers: Map<string, ReturnType<typeof memoryState>>;
+    const githubTime = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+
+    beforeEach(async () => {
+      takeovers = new Map();
+      route.mockResolvedValue({ runner: LABEL, step: "groundbox", skipped: [], notInOrder: [] });
+      env = {
+        ...env,
+        ROUTER: { getByName: () => ({ route }) },
+        PICK_RUNNER: { getByName: () => pick },
+        PROVIDER_TAKEOVER: {
+          getByName: (name: string) => {
+            const watcher = takeovers.get(name) ?? memoryState();
+            takeovers.set(name, watcher);
+            return new ProviderTakeover(watcher.ctx as never, env);
+          },
+        },
+      } as unknown as Env;
+      pick = new PickRunner(state.ctx as never, env);
+      await queued(work.jobId, "relay-test / RelayRunner", "relayrunner");
+    });
+
+    const queued = (id: number, name: string, label: string) =>
+      processWebhook(env, {
+        event: "workflow_job",
+        deliveryId: `d-${id}`,
+        action: "queued",
+        installationId: 7,
+        receivedAt: new Date().toISOString(),
+        repository: { id: 70, fullName: "acme/app" },
+        job: {
+          id,
+          runId: 9001,
+          runAttempt: 1,
+          name,
+          workflowName: "CI",
+          status: "queued",
+          conclusion: null,
+          labels: [label],
+          headBranch: "main",
+          headSha: "abc",
+          runnerName: null,
+          createdAt: githubTime(),
+        },
+      } as Parameters<typeof processWebhook>[1]);
+    // GitHub takes the answer and queues the job that needed it.
+    const take = async () => {
+      job = { status: "completed", conclusion: "success", completed_at: githubTime() };
+      await queued(BUILD, "test", LABEL);
+    };
+    const gone = () => new Response("job not found", { status: 404 });
+    const handoffs = () => [...state.data.keys()].filter((key) => key.startsWith("handoff:"));
+    const nextAlarm = async () => {
+      vi.setSystemTime(Math.max(Date.now(), state.alarm()!));
+      await run();
+    };
+    const expectOneWatch = async () => {
+      expect(await decisions()).toEqual([hosted]);
+      expect([...takeovers.keys()]).toEqual([`takeover:${BUILD}`]);
+      const watcher = takeovers.get(`takeover:${BUILD}`)!;
+      expect(watcher.data.get("work")).toMatchObject({ jobId: BUILD, label: LABEL });
+      expect(watcher.alarm()).toBeGreaterThan(Date.now());
+      expect(handoffs()).toEqual([]);
+      expect(state.alarm()).toBeNull();
+      expect(route).toHaveBeenCalledTimes(1);
+    };
+
+    test("is saved and watched once when GitHub took it but its response was lost", async () => {
+      respond = async (n) => {
+        if (n > 0) return gone();
+        await take();
+        throw new DOMException("The request timed out.", "TimeoutError");
+      };
+      await run();
+      expect(finished()).toMatchObject({ result: "routed", next: "done" });
+      await expectOneWatch();
+    });
+
+    test("is saved and watched once when GitHub shows it only after the pick ended", async () => {
+      let taken = job;
+      respond = async (n) => {
+        if (n > 0) return gone();
+        await take();
+        taken = job;
+        job = { status: "in_progress", conclusion: null };
+        throw new TypeError("Network connection lost.");
+      };
+      await run();
+      expect(finished()).toMatchObject({ result: "error", stage: "answer", next: "done" });
+      expect(await decisions()).toEqual([]);
+      expect(takeovers.size).toBe(0);
+
+      job = taken;
+      await nextAlarm();
+      await expectOneWatch();
+    });
+
+    test("saves and watches nothing when GitHub never took it", async () => {
+      // A job that names the label itself queues meanwhile.
+      respond = async (n) => {
+        if (n === 0) await queued(SIBLING, "other", LABEL);
+        return new Response("unavailable", { status: 503 });
+      };
+      await run();
+      expect(finished()).toMatchObject({ result: "error", unanswered: true, next: "done" });
+      // GitHub still has the relay in progress, then ends it.
+      await nextAlarm();
+      expect(handoffs()).toHaveLength(1);
+      job = { status: "completed", conclusion: "failure", completed_at: githubTime() };
+      await nextAlarm();
+      expect(await decisions()).toEqual([]);
+      expect(takeovers.size).toBe(0);
+      expect(handoffs()).toEqual([]);
+      expect(state.alarm()).toBeNull();
+      expect(github.mint).toHaveBeenCalledTimes(1);
+    });
+
+    test("leaves alone a job that queued while GitHub was turning the answer away", async () => {
+      respond = async (n) => {
+        if (n === 0) await queued(SIBLING, "other", LABEL);
+        if (n < 4) return new Response("unavailable", { status: 503 });
+        await take();
+        return new Response(null, { status: 204 });
+      };
+      await run();
+      await expectOneWatch();
+    });
   });
 });
