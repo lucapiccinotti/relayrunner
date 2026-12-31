@@ -78,9 +78,6 @@ const start = (filter, args, env = {}) =>
   });
 
 function prepare() {
-  // Operator pages show in dev builds but not to anyone using the dashboard.
-  for (const label of ["Providers", "Admin"])
-    document.querySelector(`nav[aria-label="${label}"]`)?.style.setProperty("display", "none");
   // The dashboard's own footer links are noise in a screenshot.
   document.querySelector("footer")?.style.setProperty("display", "none");
 }
@@ -89,6 +86,8 @@ const servers = [
   names.length &&
     start("@relayrunner/web", ["--port", String(PORT), "--strictPort"], {
       VITE_AUTH_DISABLED: "true",
+      // The dev preview's user is an operator, who sees pages and controls nobody else does.
+      VITE_SAMPLE_OPERATOR: "false",
     }),
   // Without --ignore-lock, Astro moves to the background under a coding agent, or defers to a dev
   // server that's already running.
@@ -131,10 +130,8 @@ try {
       await Promise.all([
         shot.readme !== false &&
           image.clone().png({ palette: true, colors: 256 }).toFile(`${README_DIR}/${file}.png`),
-        shot.site !== false &&
-          image.clone().webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}.webp`),
-        shot.site !== false &&
-          image.clone().resize(1440).webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}-1440.webp`),
+        image.clone().webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}.webp`),
+        image.clone().resize(1440).webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}-1440.webp`),
       ]);
       await page.close();
       console.log(file);
