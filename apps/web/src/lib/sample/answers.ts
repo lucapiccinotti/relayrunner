@@ -280,7 +280,20 @@ const ANSWERS: [RegExp, Answer][] = [
       ],
     }),
   ],
-  [/^\/admin\/providers$/, () => ({ providers: SAMPLE_CATALOG, workspaces: {} })],
+  [
+    /^\/admin\/providers$/,
+    () => ({
+      providers: SAMPLE_CATALOG,
+      workspaces: {},
+      balanceLimits: {
+        ubicloud: { vcpus: 32 },
+        groundbox: { jobs: 20 },
+        boat: { startsPerHour: 60 },
+        pcplace: { vcpus: 8 },
+        mock: {},
+      },
+    }),
+  ],
   [/^\/admin\/prices$/, () => sampleAdminPrices()],
   [/^\/admin\/workspaces$/, () => sampleAdminWorkspaces()],
   [
