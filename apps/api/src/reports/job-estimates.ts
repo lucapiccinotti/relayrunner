@@ -492,6 +492,7 @@ async function readRuns(db: Db, keys: number[][]) {
       runner: decision.runner,
       step: decision.step,
       router: decision.router,
+      ownOrder: decision.ownOrder,
       skipped: decision.skipped,
       machine: decision.machine,
       github: decision.github,
@@ -529,17 +530,19 @@ async function readRuns(db: Db, keys: number[][]) {
     const name = names.get(row.id) ?? entry;
     // One of several jobs has its setting under its own name, whatever calls the workflow.
     const settingName = batch ? entry : name;
+    // A linked repo's router config wasn't asked for, and the repo can have left it since.
+    const router = row.ownOrder ? null : row.router;
     const pick: RelayPick = {
       inputs,
       unsure,
-      router: row.router,
+      router,
       isPersonal: row.accountType === "User",
       attempt: row.attempt,
       runner: row.runner?.toLowerCase() ?? null,
       name,
       job: settingName && relayJobOf(settingName),
       // Some providers' labels carry the run's id.
-      asked: JSON.stringify([row.router, inputs.machine, row.github, row.hosted]).replaceAll(
+      asked: JSON.stringify([router, inputs.machine, row.github, row.hosted]).replaceAll(
         String(row.runId),
         "",
       ),
@@ -907,13 +910,13 @@ export async function jobEstimates(
       .limit(1),
     listRepoRunnerOrders(db, workspaceId),
   ]);
-  const own = new Set(ownOrders.map((each) => each.repositoryId));
+  // A repo's own order has no name, which no router config has either.
+  const own = new Map(ownOrders.map((each) => [each.repositoryId, each.router ?? ""]));
   const jobs = history.jobs.filter((job) => {
-    if (name) return job.router === name;
-    if (job.router) return false;
-    return repositoryId === undefined
-      ? !own.has(job.repositoryId)
-      : job.repositoryId === repositoryId;
+    // A linked repo's jobs walk its router config's order without asking for it.
+    const walks = job.router ?? own.get(job.repositoryId) ?? null;
+    if (repositoryId !== undefined) return job.repositoryId === repositoryId && !job.router;
+    return walks === (name ?? null);
   });
   return {
     days: ESTIMATE_DAYS,

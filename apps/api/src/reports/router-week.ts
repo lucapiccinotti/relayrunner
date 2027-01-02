@@ -2,8 +2,8 @@
 // them and the day they finished, what they cost, and the jobs it found nowhere to run. And its Used
 // by table: the same jobs by repo and workflow, with the ones that last ran before the window.
 //
-// A job belongs to the order its pick walked: a router config's when its relay named one, otherwise
-// its repo's own, otherwise the workspace's.
+// A job belongs to the order its pick walked: a router config's when its relay named one or its repo is
+// linked to one, otherwise its repo's own, otherwise the workspace's.
 //
 // Database cost: a job_report_day row per finished day (saved-days.ts). The rest of the window, today
 // as a rule, is a range of job_timing_installation_idx, a few thousand jobs at a time (day-reads.ts),
@@ -11,7 +11,7 @@
 // unroutableReport's one statement, the workspace's auto_job rows, and for those with no job in the
 // window their repo's picks around their last one, by route_decision_workspace_idx.
 import type { RouterUse, RouterWeek, RouterWeekProvider } from "@relayrunner/api-types";
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { numbersIn } from "../db/values.ts";
 import { roundDown } from "../report-cache.ts";
@@ -33,14 +33,23 @@ const run = schema.workflowRun;
 /** Which order's jobs: a router config's, one repo's, or with neither the workspace's. */
 export interface RouterScope {
   router?: string;
+  /** The repos whose jobs walk it without naming it (repo_router). */
+  linked?: { id: number; fullName: string }[];
   repo?: { id: number; fullName: string };
 }
 
 /** Whether a group's picks walked the scope's order. */
-const walked = (group: WeekGroup, { router, repo }: RouterScope) =>
-  router
-    ? group.router === router
-    : group.router === null && (repo ? group.repositoryId === repo.id : !group.ownOrder);
+const walked = (group: WeekGroup, { router, linked = [], repo }: RouterScope) => {
+  // A linked repo's jobs count under any name: the config's now, one from before a rename, or none
+  // from when the order was the repo's own.
+  if (router)
+    return (
+      group.router === router ||
+      (group.ownOrder && linked.some(({ id }) => id === group.repositoryId))
+    );
+  if (repo) return group.repositoryId === repo.id && (group.ownOrder || !group.router);
+  return !group.ownOrder && !group.router;
+};
 
 /** Every order's jobs in the window, which starts on a quarter hour. */
 async function readWeek(db: Db, workspaceId: string, { from, to }: Window): Promise<WeekGroup[]> {
@@ -88,18 +97,31 @@ const listedQuery = (workspaceId: string, { repo }: RouterScope, now: number) =>
   order by ${auto.lastSeenAt} desc`;
 
 /**
- * Which of `ids` last had a pick that walked the scope's order. One whose last pick isn't found
- * counts for the workspace's.
+ * Which of `ids` last had a pick that walked the scope's order, and whether its relay named no router.
+ * One whose last pick isn't found counts for the workspace's.
  */
-async function lastUsed(db: Db, workspaceId: string, { router, repo }: RouterScope, ids: number[]) {
-  if (!ids.length) return new Set<number>();
+async function lastUsed(
+  db: Db,
+  workspaceId: string,
+  { router, linked = [], repo }: RouterScope,
+  ids: number[],
+) {
+  if (!ids.length) return new Map<number, { unnamed: boolean }>();
   const order = router
-    ? sql`coalesce(${decision.router} = ${router}, false)`
+    ? sql`(coalesce(${decision.router} = ${router}, false)${
+        linked.length
+          ? sql` or (${decision.ownOrder} and ${inArray(
+              decision.repositoryId,
+              linked.map(({ id }) => id),
+            )})`
+          : sql``
+      })`
     : repo
-      ? sql`${decision.router} is null`
+      ? sql`(${decision.router} is null or ${decision.ownOrder})`
       : sql`(${decision.router} is null and not ${decision.ownOrder})`;
-  const rows = await db.all<{ id: number; used: number | boolean }>(sql`
-    select ${auto.id} as id, coalesce((select ${order} from ${decision}
+  const rows = await db.all<{ id: number; used: number }>(sql`
+    select ${auto.id} as id, coalesce((select case when not ${order} then 0
+        when ${decision.ownOrder} then 2 else 1 end from ${decision}
       join ${relay} on ${relay.decisionId} = ${decision.id}
       where ${decision.workspaceId} = ${workspaceId}
         and ${decision.createdAt} between ${auto.lastSeenAt} - ${PICK_BEFORE_MS}
@@ -109,10 +131,14 @@ async function lastUsed(db: Db, workspaceId: string, { router, repo }: RouterSco
         and not exists (select 1 from ${run}
           where ${run.id} = ${decision.runId} and ${run.workflowName} <> ${auto.workflow})
         and (${relay.job} = ${auto.relayJob} or ${relay.job} like ${auto.relayJob} || ' (%')
-      order by ${decision.createdAt} desc limit 1), ${router ? sql`false` : sql`true`}) as used
+      order by ${decision.createdAt} desc limit 1), ${router ? 0 : 1}) as used
     from ${auto}
     where ${auto.id} in ${numbersIn(JSON.stringify(ids))}`);
-  return new Set(rows.filter(({ used }) => Number(used)).map(({ id }) => Number(id)));
+  return new Map(
+    rows
+      .filter(({ used }) => Number(used))
+      .map(({ id, used }) => [Number(id), { unnamed: Number(used) === 2 }]),
+  );
 }
 
 /** A relay's job as its workflow file names it: `test` for `relay-test (node 24)`. */
@@ -164,6 +190,7 @@ async function usesOf(
     if (!seen) use.jobs.set(job.name, job);
     else {
       seen.runs += job.runs;
+      if (job.lastAt > seen.lastAt) seen.unnamed = job.unnamed;
       seen.lastAt = Math.max(seen.lastAt, job.lastAt);
     }
   };
@@ -187,6 +214,7 @@ async function usesOf(
         autoJobId: found?.id ?? null,
         runs: group.slots.reduce((sum, [, jobs]) => sum + jobs, 0),
         lastAt: group.last,
+        ...(scope.router && group.ownOrder && { unnamed: true as const }),
       },
     );
   }
@@ -197,15 +225,18 @@ async function usesOf(
     scope,
     idle.map((row) => row.id),
   );
-  for (const row of idle)
-    if (used.has(Number(row.id)))
+  for (const row of idle) {
+    const last = used.get(Number(row.id));
+    if (last)
       add(useKey(row.repository_id, row.workflow), row, {
         name: routedName(row.relay),
         shown: null,
         autoJobId: row.id,
         runs: 0,
         lastAt: Number(row.seen),
+        ...(scope.router && last.unnamed && { unnamed: true as const }),
       });
+  }
   return [...uses.values()]
     .map(({ jobs, ...use }) => ({
       ...use,
