@@ -92,7 +92,10 @@ export function sampleRunnerOrder(
       repositoryId: repositoryId(repository),
       repository,
     })),
-    routerConfigs: [...saved.routers].map(([router, order]) => ({ name: router, order })),
+    routerConfigs: [...saved.routers].map(([router, order]) => ({
+      name: router,
+      order,
+    })),
   };
 }
 
@@ -110,6 +113,15 @@ export function saveSampleOrder(
   else if (order) orders.set(key, order);
   else orders.delete(key);
   return order || !name ? sampleRunnerOrder(repo, name) : { router: name };
+}
+
+/** Renames a router config as the API would. */
+export function renameSampleRouter(from: string, to: string) {
+  const { routers } = saved;
+  const entries = [...routers].map(([name, order]) => [name === from ? to : name, order] as const);
+  routers.clear();
+  for (const [name, order] of entries) routers.set(name, order);
+  return { router: to, previous: from };
 }
 
 function sampleWorkspaceOrder(): RunnerOrderResponse {

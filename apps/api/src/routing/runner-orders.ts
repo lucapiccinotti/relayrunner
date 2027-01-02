@@ -15,6 +15,7 @@ import {
   type RunnerOrder,
   type RunnerKey,
 } from "@relayrunner/runner-order";
+import { AppError } from "@relayrunner/errors";
 import { BALANCE_KEY } from "@relayrunner/providers";
 import { isLeaseProvider } from "@relayrunner/providers/sandbox";
 import { and, asc, count, eq, inArray, type SQL } from "drizzle-orm";
@@ -216,19 +217,46 @@ async function orNone<T>(rows: Promise<T[]>): Promise<T[]> {
   }
 }
 
-/** Adds a router config, or replaces the one by that name. */
-export function saveRouterConfig(
+/**
+ * Adds a router config, or with `exists` replaces the order of the one by that name. Throws when that
+ * one was renamed or removed since it was read: adding it would bring the old name back.
+ */
+export async function saveRouterConfig(
   db: Db,
   workspaceId: string,
   name: string,
   stored: string,
   userId: string,
+  exists: boolean,
 ) {
   const values = { runnerOrder: stored, updatedBy: userId, updatedAt: new Date() };
+  if (!exists) {
+    await db
+      .insert(named)
+      .values({ workspaceId, name, ...values })
+      .onConflictDoUpdate({ target: [named.workspaceId, named.name], set: values });
+    return;
+  }
+  const saved = await db
+    .update(named)
+    .set(values)
+    .where(and(eq(named.workspaceId, workspaceId), eq(named.name, name)))
+    .returning({ name: named.name });
+  if (!saved.length) throw new AppError("RUNNER_ORDER_CHANGED");
+}
+
+/** Renames a router config. Relays that ask for the old name fail from then on. `to` has to be free. */
+export function renameRouterConfig(
+  db: Db,
+  workspaceId: string,
+  from: string,
+  to: string,
+  userId: string,
+) {
   return db
-    .insert(named)
-    .values({ workspaceId, name, ...values })
-    .onConflictDoUpdate({ target: [named.workspaceId, named.name], set: values });
+    .update(named)
+    .set({ name: to, updatedBy: userId, updatedAt: new Date() })
+    .where(and(eq(named.workspaceId, workspaceId), eq(named.name, from)));
 }
 
 /** Removes a router config. Relays that ask for it fail from then on. */

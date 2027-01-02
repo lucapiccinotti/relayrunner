@@ -3,7 +3,12 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { jobRunnerOrder, presentRunnerOrder, resolveRunnerOrder } from "./runner-orders.ts";
+import {
+  jobRunnerOrder,
+  presentRunnerOrder,
+  resolveRunnerOrder,
+  saveRouterConfig,
+} from "./runner-orders.ts";
 import * as testing from "../testing.ts";
 
 // Who can push to which repo on GitHub, by repo full name and GitHub user id.
@@ -429,6 +434,60 @@ describe("router configs through the API", () => {
       { type: "settings.runner_order", data: expect.objectContaining({ router: "lite", steps }) },
       { type: "settings.runner_order", data: expect.objectContaining({ router: "lite" }) },
       { type: "settings.runner_order_removed", data: expect.objectContaining({ router: "lite" }) },
+    ]);
+  });
+
+  test("an owner renames a router config, and its old name stops working", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace, cookie: owner } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Renamed",
+      `renamed-${crypto.randomUUID().slice(0, 8)}`,
+    );
+    const id = workspace.id;
+    const db = createDb(env.DB);
+    const order = (name: string) => `/workspaces/${id}/runner-order?router=${name}`;
+    const rename = (from: string, to: unknown, jar = owner) =>
+      send(order(from), jar, "PATCH", { name: to });
+    const member = await testing.joinWorkspace(env, id, "member");
+    const steps = [{ key: "github" }];
+    for (const name of ["lite", "heavy"]) await send(order(name), owner, "PUT", { steps });
+
+    expect((await rename("lite", "free", member.cookie)).status).toBe(403);
+    expect((await rename("lite", "Not a name")).status).toBe(400);
+    expect((await rename("lite", "heavy")).status).toBe(400);
+    expect((await rename("gone", "free")).status).toBe(404);
+
+    const renamed = await rename("lite", "free");
+    expect(await renamed.json()).toEqual({ router: "free", previous: "lite" });
+    expect(await jobRunnerOrder(db, id, 42, "free")).toMatchObject({
+      name: "free",
+      order: { steps },
+    });
+    expect(await jobRunnerOrder(db, id, 42, "lite")).toEqual({ missing: "lite" });
+    const listed = await send(`/workspaces/${id}/runner-order`, member.cookie, "GET");
+    expect(await listed.json()).toMatchObject({
+      routerConfigs: [{ name: "free" }, { name: "heavy" }],
+    });
+
+    // A save that read the config before it was renamed is refused, and doesn't bring the old name back.
+    await expect(
+      saveRouterConfig(db, id, "lite", JSON.stringify({ steps }), "user", true),
+    ).rejects.toMatchObject({ code: "RUNNER_ORDER_CHANGED" });
+    expect(await jobRunnerOrder(db, id, 42, "lite")).toEqual({ missing: "lite" });
+
+    // The old name is free for another one.
+    expect((await rename("heavy", "lite")).status).toBe(200);
+
+    const { results } = await env.DB.prepare(
+      "select data from activity_event where workspace_id = ? and type = 'settings.router_renamed' order by id",
+    )
+      .bind(id)
+      .all<{ data: string }>();
+    expect(results.map(({ data }) => JSON.parse(data))).toMatchObject([
+      { from: "lite", router: "free" },
+      { from: "heavy", router: "lite" },
     ]);
   });
 });

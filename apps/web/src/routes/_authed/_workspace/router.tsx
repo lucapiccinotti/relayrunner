@@ -209,7 +209,7 @@ function RouterPage() {
         <NewRouter
           workspaceId={current.workspace.id}
           defaultOrder={workspaceOrder.order}
-          taken={routers.map(({ name }) => name)}
+          taken={routers}
           onClose={() => setCreating(false)}
           onMade={(name, empty) => {
             setCreating(false);
@@ -304,6 +304,8 @@ function RouterPage() {
                   key={title}
                   workspaceId={current.workspace.id}
                   picked={picked}
+                  routers={routers}
+                  onRenamed={(name) => pickOrder({ router: name })}
                   onRemoved={() => {
                     setSettingsOpen(false);
                     pickOrder({});

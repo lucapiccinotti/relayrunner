@@ -49,6 +49,7 @@ import {
   countRouterConfigs,
   listRouterConfigs,
   listRepoRunnerOrders,
+  renameRouterConfig,
   routerConfigOrder,
   presentRunnerOrder,
   removeRouterConfig,
@@ -304,7 +305,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       next: { scope, order },
       write: () =>
         name
-          ? saveRouterConfig(c.var.db, id, name, stored, c.var.user!.id)
+          ? saveRouterConfig(c.var.db, id, name, stored, c.var.user!.id, !!previous)
           : repo
             ? saveRepoRunnerOrder(c.var.db, id, repo, stored, c.var.user!.id)
             : setWorkspace(c.var.db, id, { runnerOrder: stored }),
@@ -322,6 +323,32 @@ export const workspaceRoutes = new Hono<AppEnv>()
       ...(repo && { repository: repo.fullName }),
       previous: previous?.order ?? null,
     });
+  })
+  // Renames the router config `?router=`. Relays that ask for the old name fail until they ask for the
+  // new one. Owners and admins.
+  .patch("/:id/runner-order", requireUser, requireMember, requireManager, async (c) => {
+    const id = c.req.param("id");
+    const { db } = c.var;
+    const { name: from } = await orderTarget(db, id, undefined, c.req.query("router"));
+    if (!from)
+      throw new AppError("INVALID_REQUEST", { message: "Say which router config with ?router=." });
+    const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
+    const to = routerNameOf(body?.name);
+    if (!to) throw invalidRouterName();
+    const [config, holder] = await Promise.all([
+      routerConfigOrder(db, id, from),
+      routerConfigOrder(db, id, to),
+    ]);
+    if (!config) throw noRouterConfig(from);
+    if (holder && to !== from)
+      throw new AppError("INVALID_REQUEST", { message: `There's already a router named ${to}.` });
+    await changeSetting(c, id, {
+      previous: from,
+      next: to,
+      write: () => renameRouterConfig(db, id, from, to, c.var.user!.id),
+      event: { type: "settings.router_renamed", data: { from, router: to } },
+    });
+    return c.json({ router: to, previous: from });
   })
   // Puts `?repo=` back on the workspace's order, or removes the router config `?router=`, whose
   // relays then fail until it's added again. The same people as saving it. Answers the order the
@@ -942,10 +969,7 @@ async function orderTarget(
     throw new AppError("INVALID_REQUEST", { message: "Give ?repo= or ?router=, not both." });
   if (router) {
     const name = routerNameOf(router);
-    if (!name)
-      throw new AppError("INVALID_REQUEST", {
-        message: `A router config's name is lowercase letters, digits and hyphens, at most ${MAX_ROUTER_NAME_LENGTH} long, such as lite.`,
-      });
+    if (!name) throw invalidRouterName();
     return { name };
   }
   if (!repoName) return {};
@@ -954,6 +978,11 @@ async function orderTarget(
     throw new AppError("NOT_FOUND", { message: `No repo ${repoName} in this workspace.` });
   return { repo: found };
 }
+
+const invalidRouterName = () =>
+  new AppError("INVALID_REQUEST", {
+    message: `A router config's name is lowercase letters, digits and hyphens, at most ${MAX_ROUTER_NAME_LENGTH} long, such as lite.`,
+  });
 
 const noRouterConfig = (name: string) =>
   new AppError("NOT_FOUND", { message: `No router config named ${name} in this workspace.` });
